@@ -17,6 +17,7 @@ namespace TimeSaver.App
         public LogService Log { get; private set; }
         public EnvironmentProbe Probe { get; private set; }
         public ToolRunner Runner { get; private set; }
+        public AccountProfileStore Profiles { get; private set; }
 
         public static LauncherContext Create(PathResolver paths)
         {
@@ -27,6 +28,7 @@ namespace TimeSaver.App
             context.Supervisor = new ProcessSupervisor();
             context.Backups = new BackupService(paths.BackupsDirectory);
             context.Catalog = ToolCatalog.CreateDefault(paths);
+            context.Profiles = AccountProfileStore.Load(paths.AccountProfilesFile);
             context.Probe = new EnvironmentProbe(context);
             context.Runner = new ToolRunner(context);
             context.Log.Info("启动器启动，安装目录 " + paths.InstallRoot);

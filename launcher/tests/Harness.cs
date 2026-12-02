@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Threading;
@@ -156,6 +157,26 @@ namespace TimeSaver.Tests
             {
                 int milliseconds;
                 if (int.TryParse(args[1], out milliseconds)) Thread.Sleep(milliseconds);
+                return 0;
+            }
+
+            if (args.Length >= 2 && args[0] == "--spawn-sleeper")
+            {
+                string[] childArgs = args.Length > 2
+                    ? new string[] { "--spawn-sleeper", args[2] }
+                    : new string[] { "--sleep", "20000" };
+                using (Process parent = Process.GetCurrentProcess())
+                using (Process child = Process.Start(new ProcessStartInfo
+                {
+                    FileName = parent.MainModule.FileName,
+                    Arguments = TimeSaver.Core.ArgumentList.Join(childArgs),
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }))
+                {
+                    File.WriteAllText(args[1], child.Id.ToString());
+                    Thread.Sleep(20000);
+                }
                 return 0;
             }
 

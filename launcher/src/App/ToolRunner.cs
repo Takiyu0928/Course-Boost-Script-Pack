@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using TimeSaver.Core;
@@ -140,8 +139,7 @@ namespace TimeSaver.App
             if (anyLock)
             {
                 report.Add("Profile 锁文件", true, true,
-                    "检测到 parent.lock / lock：可能已有 Firefox 正在使用该 Profile。" +
-                    "启动器不会自动删除（原 .bat 会盲删），请先确认没有实例在运行。");
+                    "检测到 parent.lock 或 lock。可在关闭 Firefox 后清理残留锁。");
             }
             else
             {
@@ -169,7 +167,7 @@ namespace TimeSaver.App
 
                 PortProbeResult port = PortProbe.ProbeAnswerService(AnswerServicePort, 400);
                 if (port.State == PortState.Foreign)
-                    report.Add("端口 " + AnswerServicePort, false, false, port.Detail + " —— 启动器不会结束该进程，请先自行处理");
+                    report.Add("端口 " + AnswerServicePort, false, true, port.Detail + "，本次仅启动浏览器");
                 else if (port.State == PortState.OurService)
                     report.Add("端口 " + AnswerServicePort, true, false, "已有本机答题服务在运行，将复用");
                 else
@@ -271,8 +269,7 @@ namespace TimeSaver.App
                 null);
 
             _context.Log.Info(string.Format(
-                "启动 {0}（模式 {1}）: {2} | args={3} | cwd={4} | {5}",
-                tool.Name, mode.Name, exePath, ArgumentList.Join(arguments), workingDirectory, launched.Message));
+                "启动 {0}（模式 {1}）: {2} | {3}", tool.Name, mode.Name, launched.Outcome, launched.ProcessId));
 
             return launched;
         }
@@ -323,21 +320,101 @@ namespace TimeSaver.App
 
         public StopResult StopTool(ToolDefinition tool, bool force)
         {
+            return StopTool(tool, force, false);
+        }
+
+        public StopResult StopTool(ToolDefinition tool, bool force, bool killTree, int graceMilliseconds = 0)
+        {
             string toolId = tool == null ? string.Empty : tool.Id;
             StopResult result = force
-                ? _context.Supervisor.ForceStop(toolId)
-                : _context.Supervisor.RequestStop(toolId, 5000);
-            _context.Log.Info(string.Format("停止 {0}（{1}）: {2}", toolId, force ? "强制" : "正常", result.Message));
+                ? _context.Supervisor.ForceStop(toolId, killTree, graceMilliseconds)
+                : _context.Supervisor.RequestStop(toolId, 3000);
+            _context.Log.Info(string.Format("停止 {0}: {1}", toolId, result.Outcome));
             return result;
         }
 
-        public void StopAnswerServiceIfOwned()
+        public bool HasDomoocLockFiles(ToolDefinition tool)
         {
-            if (_context.Supervisor.IsRunning("domooc-answer-service"))
+            if (tool == null || !string.Equals(tool.Id, "domooc", StringComparison.OrdinalIgnoreCase)) return false;
+            string profile = Path.Combine(_context.ToolDirectory(tool), "Profile");
+            return File.Exists(Path.Combine(profile, "parent.lock")) || File.Exists(Path.Combine(profile, "lock"));
+        }
+
+        /// <summary>Safely removes stale Firefox profile lock files only when domooc's Firefox is not running.</summary>
+        public string CleanDomoocLocks(ToolDefinition tool)
+        {
+            if (tool == null || !string.Equals(tool.Id, "domooc", StringComparison.OrdinalIgnoreCase))
+                return "当前工具不需要清理锁文件";
+            string dir = _context.ToolDirectory(tool);
+            string firefox = Path.Combine(dir, @"App\Firefox64\firefox.exe");
+            if (_context.Supervisor.IsRunning(tool.Id) || ProcessSupervisor.FindRunningByExecutable(firefox).Count > 0)
+                return "domooc 浏览器仍在运行，请先关闭后再清理锁文件";
+
+            string profile = Path.Combine(dir, "Profile");
+            if (Directory.Exists(profile) && (File.GetAttributes(profile) & FileAttributes.ReparsePoint) != 0)
+                return "Profile 指向其他目录，请在实际目录中检查锁文件";
+            string[] locks = new string[] { Path.Combine(profile, "parent.lock"), Path.Combine(profile, "lock") };
+            int removed = 0;
+            for (int i = 0; i < locks.Length; i++)
             {
-                StopResult result = _context.Supervisor.RequestStop("domooc-answer-service", 3000);
-                _context.Log.Info("停止本地答题服务: " + result.Message);
+                if (!File.Exists(locks[i])) continue;
+                try
+                {
+                    File.Delete(locks[i]);
+                    removed++;
+                }
+                catch (Exception error)
+                {
+                    return "无法删除 " + Path.GetFileName(locks[i]) + "（可能仍被占用）: " + error.Message;
+                }
             }
+            _context.Log.Info("清理 domooc Profile 锁文件，共 " + removed + " 个");
+            return removed > 0 ? "已清理残留锁文件" : "未发现残留锁文件";
+        }
+
+        /// <summary>Runs UnipusAI.exe dump-text with the same HF_HOME / HF_ENDPOINT environment variables.</summary>
+        public LaunchResult LaunchUnipusDumpText(ToolDefinition tool)
+        {
+            LaunchResult result = new LaunchResult();
+            if (tool == null || !string.Equals(tool.Id, "unipus", StringComparison.OrdinalIgnoreCase))
+            {
+                result.Outcome = LaunchOutcome.Failed;
+                result.Message = "仅 UnipusAI 支持增量补抓单元";
+                return result;
+            }
+            string directory = _context.ToolDirectory(tool);
+            string exePath = Path.Combine(directory, "UnipusAI.exe");
+            if (!File.Exists(exePath))
+            {
+                result.Outcome = LaunchOutcome.Failed;
+                result.Message = "找不到 UnipusAI.exe：" + exePath;
+                return result;
+            }
+            if (_context.Supervisor.IsRunning(tool.Id) || ProcessSupervisor.FindRunningByExecutable(exePath).Count > 0)
+            {
+                result.Outcome = LaunchOutcome.AlreadyRunning;
+                result.Message = "请先停止正在运行的 UnipusAI，再执行增量补抓";
+                return result;
+            }
+            if (!File.Exists(_context.ConfigPath(tool)))
+                return new LaunchResult { Outcome = LaunchOutcome.Failed, Message = "增量补抓需要已保存的 UnipusAI 配置" };
+            Dictionary<string, string> environment = new Dictionary<string, string>();
+            environment["HF_HOME"] = Path.Combine(directory, ".model_cache");
+            environment["HF_ENDPOINT"] = "https://hf-mirror.com";
+            result = _context.Supervisor.Start(tool.Id, exePath, new string[] { "dump-text" }, directory, environment, null);
+            if (result.Outcome == LaunchOutcome.Started)
+            {
+                result.Message = "已启动增量补抓（PID " + result.ProcessId + "）";
+                _context.Log.Info("启动 UnipusAI dump-text，PID " + result.ProcessId);
+            }
+            return result;
+        }
+
+        public StopResult StopAnswerServiceIfOwned(bool killTree)
+        {
+            StopResult result = _context.Supervisor.ForceStop("domooc-answer-service", killTree, 1000);
+            _context.Log.Info("停止本地答题服务: " + result.Outcome);
+            return result;
         }
     }
 }

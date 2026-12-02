@@ -22,6 +22,8 @@ namespace TimeSaver.Tests
         {
             ProcessOwnership(runner);
             ForeignProcessUntouched(runner);
+            ProcessTreeStop(runner, false);
+            ProcessTreeStop(runner, true);
             PortIdentity(runner);
             Catalog(runner);
         }
@@ -154,6 +156,60 @@ namespace TimeSaver.Tests
                 PortProbeResult result = PortProbe.ProbeAnswerService(unauthorized.Port, 500);
                 runner.Equal("401 服务判定为 Foreign", "Foreign", result.State.ToString());
             }
+        }
+
+        private static void ProcessTreeStop(Runner runner, bool killTree)
+        {
+            runner.Section(killTree ? "结束进程树并隔离外部实例" : "关闭进程树选项时仅结束主进程");
+            string directory = Temp.NewDirectory("process-tree");
+            string childPid = Path.Combine(directory, "child.txt");
+            string grandchildPid = Path.Combine(directory, "grandchild.txt");
+            string exe = SelfPath();
+            ProcessSupervisor supervisor = new ProcessSupervisor();
+            using (Process foreign = Process.Start(new ProcessStartInfo
+            {
+                FileName = exe,
+                Arguments = "--sleep 20000",
+                UseShellExecute = false,
+                CreateNoWindow = true
+            }))
+            {
+                Process child = null;
+                Process grandchild = null;
+                try
+                {
+                    LaunchResult root = supervisor.Start("tree", exe,
+                        new string[] { "--spawn-sleeper", childPid, grandchildPid }, directory, null, null);
+                    runner.Equal("辅助进程树启动", "Started", root.Outcome.ToString());
+                    child = WaitForHelper(childPid);
+                    grandchild = WaitForHelper(grandchildPid);
+                    StopResult result = supervisor.ForceStop("tree", killTree);
+                    runner.Equal("结束操作成功", "ForceKilled", result.Outcome.ToString());
+                    runner.True("主进程已结束", !supervisor.IsRunning("tree"));
+                    runner.True("子进程状态符合开关设置", child.HasExited == killTree);
+                    runner.True("孙进程状态符合开关设置", grandchild.HasExited == killTree);
+                    runner.True("同路径外部实例保持运行", !foreign.HasExited);
+                }
+                finally
+                {
+                    if (supervisor.IsRunning("tree")) supervisor.ForceStop("tree", true);
+                    if (grandchild != null) { if (!grandchild.HasExited) grandchild.Kill(); grandchild.Dispose(); }
+                    if (child != null) { if (!child.HasExited) child.Kill(); child.Dispose(); }
+                    if (!foreign.HasExited) foreign.Kill();
+                }
+            }
+        }
+
+        private static Process WaitForHelper(string path)
+        {
+            for (int i = 0; i < 100; i++)
+            {
+                int pid;
+                if (File.Exists(path) && int.TryParse(File.ReadAllText(path), out pid))
+                    return Process.GetProcessById(pid);
+                Thread.Sleep(25);
+            }
+            throw new TimeoutException("辅助进程未报告 PID");
         }
 
         private static void Catalog(Runner runner)

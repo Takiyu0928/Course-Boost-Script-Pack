@@ -22,6 +22,7 @@ namespace TimeSaver.Core
         public string BackupsDirectory { get { return Path.Combine(LauncherDirectory, "backups"); } }
         public string StateFile { get { return Path.Combine(LauncherDirectory, "state.json"); } }
         public string ToolsManifestFile { get { return Path.Combine(LauncherDirectory, "tools.json"); } }
+        public string AccountProfilesFile { get { return Path.Combine(LauncherDirectory, "account-profiles.json"); } }
 
         private PathResolver(string installRoot)
         {

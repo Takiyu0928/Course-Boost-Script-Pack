@@ -11,10 +11,15 @@ dist/
 launcher/state.json
 launcher/tools.json
 launcher/tool-paths.json
+launcher/account-profiles.json
+**/*.timesaver-tmp
+**/*.timesaver-restore
+launcher/state.json.tmp
 launcher/logs/
 launcher/backups/
 **/config.json
 **/config.ini
+**/account_info.json
 **/.env
 **/.env.*
 **/*.log

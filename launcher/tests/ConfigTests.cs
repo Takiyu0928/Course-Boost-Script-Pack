@@ -22,6 +22,7 @@ namespace TimeSaver.Tests
             AccountTests.Model(runner);
             OtherAccountTests.Model(runner);
             ToolPathProbeTests.Run(runner);
+            ProfileAndThemeTests.Run(runner);
         }
 
         private const string IniFixture =

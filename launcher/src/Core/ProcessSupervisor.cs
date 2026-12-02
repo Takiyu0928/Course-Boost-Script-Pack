@@ -2,7 +2,6 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.Text;
 
 namespace TimeSaver.Core
 {
@@ -67,22 +66,22 @@ namespace TimeSaver.Core
     ///     "cmd /c ...").
     ///  2. Ownership. Only processes this launcher started are ever stopped; ownership is
     ///     re-verified with pid + start time so a recycled pid is not mistaken for ours.
-    ///  3. Graceful first. RequestStop asks the window to close and waits; ForceStop exists but is
-    ///     only reachable through an explicit user action, and it only affects the single process
-    ///     we own (.NET Framework has no Kill(entireProcessTree), and child processes such as a
-    ///     browser started by a tool are deliberately left to the user).
+    ///  3. Explicit stop. The caller chooses whether to include verified live descendants.
     /// </summary>
     public sealed class ProcessSupervisor
     {
         private readonly Dictionary<string, OwnedProcess> _owned =
             new Dictionary<string, OwnedProcess>(StringComparer.OrdinalIgnoreCase);
+        private readonly object _gate = new object();
+        private readonly object _startGate = new object();
 
         public OwnedProcess GetOwned(string toolId)
         {
             OwnedProcess owned;
-            if (!_owned.TryGetValue(toolId, out owned)) return null;
+            lock (_gate)
+                if (!_owned.TryGetValue(toolId, out owned)) return null;
             if (IsStillRunning(owned)) return owned;
-            _owned.Remove(toolId);
+            Forget(owned);
             return null;
         }
 
@@ -93,9 +92,9 @@ namespace TimeSaver.Core
 
         public IList<OwnedProcess> Snapshot()
         {
-            List<OwnedProcess> list = new List<OwnedProcess>();
-            foreach (KeyValuePair<string, OwnedProcess> pair in _owned)
-                if (IsStillRunning(pair.Value)) list.Add(pair.Value);
+            List<OwnedProcess> list;
+            lock (_gate) list = new List<OwnedProcess>(_owned.Values);
+            list.RemoveAll(owned => !IsStillRunning(owned));
             return list;
         }
 
@@ -104,10 +103,8 @@ namespace TimeSaver.Core
             if (owned == null) return false;
             try
             {
-                Process process = Process.GetProcessById(owned.ProcessId);
-                if (process == null) return false;
-                if (!owned.Matches(process)) return false;
-                return !process.HasExited;
+                using (Process process = Process.GetProcessById(owned.ProcessId))
+                    return owned.Matches(process) && !process.HasExited;
             }
             catch (ArgumentException)
             {
@@ -124,6 +121,18 @@ namespace TimeSaver.Core
         }
 
         public LaunchResult Start(
+            string toolId,
+            string exePath,
+            IEnumerable<string> arguments,
+            string workingDirectory,
+            IDictionary<string, string> environment,
+            string expectedProcessNameHint)
+        {
+            lock (_startGate)
+                return StartCore(toolId, exePath, arguments, workingDirectory, environment, expectedProcessNameHint);
+        }
+
+        private LaunchResult StartCore(
             string toolId,
             string exePath,
             IEnumerable<string> arguments,
@@ -179,43 +188,45 @@ namespace TimeSaver.Core
 
             try
             {
-                Process process = Process.Start(startInfo);
-                if (process == null)
+                using (Process process = Process.Start(startInfo))
                 {
-                    result.Outcome = LaunchOutcome.Failed;
-                    result.Message = "进程未能启动（Process.Start 返回 null）";
-                    return result;
-                }
-
-                OwnedProcess owned = new OwnedProcess();
-                owned.ToolId = toolId;
-                owned.ExePath = exePath;
-                owned.ProcessId = process.Id;
-                try { owned.StartTimeUtc = process.StartTime.ToUniversalTime(); }
-                catch { owned.StartTimeUtc = DateTime.UtcNow; }
-                owned.StartedAtUtc = DateTime.UtcNow;
-                _owned[toolId] = owned;
-
-                if (!string.IsNullOrEmpty(expectedProcessNameHint))
-                {
-                    string actual;
-                    try { actual = process.ProcessName; }
-                    catch { actual = string.Empty; }
-                    if (actual.Length > 0 &&
-                        !string.Equals(actual, expectedProcessNameHint, StringComparison.OrdinalIgnoreCase))
+                    if (process == null)
                     {
-                        result.Outcome = LaunchOutcome.Started;
-                        result.ProcessId = owned.ProcessId;
-                        result.Message = "已启动 PID " + owned.ProcessId + "，但进程名是 " + actual +
-                                         "（预期 " + expectedProcessNameHint + ")，请确认该入口是否正确";
+                        result.Outcome = LaunchOutcome.Failed;
+                        result.Message = "进程未能启动（Process.Start 返回 null）";
                         return result;
                     }
-                }
 
-                result.Outcome = LaunchOutcome.Started;
-                result.ProcessId = owned.ProcessId;
-                result.Message = "已启动 PID " + owned.ProcessId;
-                return result;
+                    OwnedProcess owned = new OwnedProcess();
+                    owned.ToolId = toolId;
+                    owned.ExePath = exePath;
+                    owned.ProcessId = process.Id;
+                    try { owned.StartTimeUtc = process.StartTime.ToUniversalTime(); }
+                    catch { owned.StartTimeUtc = DateTime.UtcNow; }
+                    owned.StartedAtUtc = DateTime.UtcNow;
+                    lock (_gate) _owned[toolId] = owned;
+
+                    if (!string.IsNullOrEmpty(expectedProcessNameHint))
+                    {
+                        string actual;
+                        try { actual = process.ProcessName; }
+                        catch { actual = string.Empty; }
+                        if (actual.Length > 0 &&
+                            !string.Equals(actual, expectedProcessNameHint, StringComparison.OrdinalIgnoreCase))
+                        {
+                            result.Outcome = LaunchOutcome.Started;
+                            result.ProcessId = owned.ProcessId;
+                            result.Message = "已启动 PID " + owned.ProcessId + "，但进程名是 " + actual +
+                                             "（预期 " + expectedProcessNameHint + ")，请确认该入口是否正确";
+                            return result;
+                        }
+                    }
+
+                    result.Outcome = LaunchOutcome.Started;
+                    result.ProcessId = owned.ProcessId;
+                    result.Message = "已启动 PID " + owned.ProcessId;
+                    return result;
+                }
             }
             catch (Exception error)
             {
@@ -239,99 +250,139 @@ namespace TimeSaver.Core
 
             Process process;
             try { process = Process.GetProcessById(owned.ProcessId); }
-            catch
+            catch (ArgumentException)
             {
-                _owned.Remove(toolId);
+                Forget(owned);
                 result.Outcome = StopOutcome.ExitedGracefully;
                 result.Message = "进程已经结束";
                 return result;
             }
 
-            if (!owned.Matches(process))
+            using (process)
             {
-                _owned.Remove(toolId);
-                result.Outcome = StopOutcome.NotOwned;
-                result.Message = "PID " + owned.ProcessId + " 已不是启动器启动的那个进程，未做任何操作";
-                return result;
-            }
-
-            bool signalled = false;
-            try { signalled = process.CloseMainWindow(); }
-            catch { signalled = false; }
-
-            if (!signalled)
-            {
-                result.Outcome = StopOutcome.StillRunning;
-                result.Message = "该进程没有可关闭的窗口（控制台/后台程序），需要你手动关闭，或使用“强制结束”";
-                return result;
-            }
-
-            try
-            {
-                if (process.WaitForExit(graceMilliseconds))
+                if (process.Handle == IntPtr.Zero || !owned.Matches(process))
                 {
-                    _owned.Remove(toolId);
-                    result.Outcome = StopOutcome.ExitedGracefully;
-                    result.Message = "已请求退出，进程已结束";
+                    Forget(owned);
+                    result.Outcome = StopOutcome.NotOwned;
+                    result.Message = "PID " + owned.ProcessId + " 已不是启动器启动的那个进程，未做任何操作";
                     return result;
                 }
-            }
-            catch (Exception error)
-            {
-                result.Outcome = StopOutcome.Failed;
-                result.Message = "等待退出时出错: " + error.Message;
+
+                bool signalled = false;
+                try { signalled = process.CloseMainWindow(); }
+                catch { signalled = false; }
+
+                if (!signalled)
+                {
+                    result.Outcome = StopOutcome.StillRunning;
+                    result.Message = "该进程没有可关闭的窗口（控制台/后台程序），需要你手动关闭，或使用“强制结束”";
+                    return result;
+                }
+
+                try
+                {
+                    if (process.WaitForExit(graceMilliseconds))
+                    {
+                        Forget(owned);
+                        result.Outcome = StopOutcome.ExitedGracefully;
+                        result.Message = "已请求退出，进程已结束";
+                        return result;
+                    }
+                }
+                catch (Exception error)
+                {
+                    result.Outcome = StopOutcome.Failed;
+                    result.Message = "等待退出时出错: " + error.Message;
+                    return result;
+                }
+
+                result.Outcome = StopOutcome.StillRunning;
+                result.Message = "已请求关闭，但 " + graceMilliseconds + " ms 内没有退出";
                 return result;
             }
-
-            result.Outcome = StopOutcome.StillRunning;
-            result.Message = "已请求关闭，但 " + graceMilliseconds + " ms 内没有退出";
-            return result;
         }
 
-        /// <summary>Explicit user action only. Kills the single owned process; never a tree, never a stranger.</summary>
+        /// <summary>Explicit user action only. Kills the owned process (and optionally its child tree); never a stranger.</summary>
         public StopResult ForceStop(string toolId)
         {
-            StopResult result = new StopResult();
+            return ForceStop(toolId, false);
+        }
+
+        public StopResult ForceStop(string toolId, bool killTree, int graceMilliseconds = 0)
+        {
             OwnedProcess owned = GetOwned(toolId);
             if (owned == null)
-            {
-                result.Outcome = StopOutcome.NotOwned;
-                result.Message = "该工具不是由启动器启动的，拒绝强制结束";
-                return result;
-            }
+                return new StopResult { Outcome = StopOutcome.NotOwned, Message = "没有可结束的启动器进程" };
 
+            List<Process> children = new List<Process>();
             try
             {
-                Process process = Process.GetProcessById(owned.ProcessId);
-                if (!owned.Matches(process))
+                using (Process process = Process.GetProcessById(owned.ProcessId))
                 {
-                    _owned.Remove(toolId);
-                    result.Outcome = StopOutcome.NotOwned;
-                    result.Message = "PID 已变化，未做任何操作";
-                    return result;
+                    // Hold the verified process handle through the stop, even if the PID becomes stale.
+                    if (process.Handle == IntPtr.Zero || !owned.Matches(process))
+                    {
+                        Forget(owned);
+                        return new StopResult { Outcome = StopOutcome.NotOwned, Message = "进程身份已变化" };
+                    }
+
+                    bool allChildrenFound = !killTree || ProcessTree.Collect(process, children);
+                    bool graceful = process.HasExited || (graceMilliseconds > 0 &&
+                        process.CloseMainWindow() && process.WaitForExit(graceMilliseconds));
+                    if (!graceful && !TryTerminate(process))
+                        return new StopResult { Outcome = StopOutcome.Failed, Message = "主进程未能结束，仍可重试" };
+
+                    Forget(owned);
+                    // Children can be spawned while the main window is closing. The root and
+                    // previously verified descendants still have pinned handles for a second pass.
+                    if (killTree && !ProcessTree.Collect(process, children)) allChildrenFound = false;
+                    for (int i = children.Count - 1; i >= 0; i--)
+                        if (!TryTerminate(children[i])) allChildrenFound = false;
+
+                    if (!allChildrenFound)
+                        return new StopResult { Outcome = StopOutcome.Failed, Message = "主进程已结束，部分子进程无法核实或结束" };
+                    string message = "已结束 PID " + owned.ProcessId;
+                    if (children.Count > 0) message += " 及 " + children.Count + " 个关联子进程";
+                    return new StopResult { Outcome = graceful && children.Count == 0
+                        ? StopOutcome.ExitedGracefully : StopOutcome.ForceKilled, Message = message };
                 }
-                process.Kill();
-                process.WaitForExit(5000);
-                _owned.Remove(toolId);
-                result.Outcome = StopOutcome.ForceKilled;
-                result.Message = "已强制结束 PID " + owned.ProcessId + "（其子进程不会被结束）";
-                return result;
             }
             catch (Exception error)
             {
-                result.Outcome = StopOutcome.Failed;
-                result.Message = "强制结束失败: " + error.Message;
-                return result;
+                return new StopResult { Outcome = StopOutcome.Failed, Message = "结束进程失败：" + error.Message };
+            }
+            finally
+            {
+                foreach (Process child in children) child.Dispose();
             }
         }
 
-        public void Forget(string toolId)
+        private static bool TryTerminate(Process process)
         {
-            _owned.Remove(toolId);
+            try
+            {
+                if (!process.HasExited) process.Kill();
+                return process.WaitForExit(5000);
+            }
+            catch
+            {
+                try { return process.HasExited; }
+                catch { return false; }
+            }
+        }
+
+        private void Forget(OwnedProcess owned)
+        {
+            lock (_gate)
+            {
+                OwnedProcess current;
+                if (_owned.TryGetValue(owned.ToolId, out current) && ReferenceEquals(current, owned))
+                    _owned.Remove(owned.ToolId);
+            }
         }
 
         /// <summary>
-        /// Finds processes running from the same executable that this launcher did NOT start.
+        /// Finds processes running from the same executable, regardless of ownership.
         ///
         /// Used only to warn about a duplicate launch: the launcher never stops what it does not
         /// own. Matching is by full image path, so a same-named program elsewhere is ignored.
@@ -352,17 +403,18 @@ namespace TimeSaver.Core
 
             for (int i = 0; i < candidates.Length; i++)
             {
-                Process process = candidates[i];
-                try
+                using (Process process = candidates[i])
                 {
-                    string module = process.MainModule == null ? null : process.MainModule.FileName;
-                    if (string.IsNullOrEmpty(module)) continue;
-                    if (string.Equals(Path.GetFullPath(module), full, StringComparison.OrdinalIgnoreCase))
-                        found.Add(process.Id);
-                }
-                catch
-                {
-                    // access denied for other users' processes: skip rather than guess
+                    try
+                    {
+                        ProcessModule module = process.MainModule;
+                        if (module != null && string.Equals(Path.GetFullPath(module.FileName), full, StringComparison.OrdinalIgnoreCase))
+                            found.Add(process.Id);
+                    }
+                    catch
+                    {
+                        // Access to another user\'s process may be denied.
+                    }
                 }
             }
             return found;

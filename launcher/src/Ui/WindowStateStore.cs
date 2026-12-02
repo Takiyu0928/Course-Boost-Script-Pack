@@ -1,14 +1,13 @@
 using System;
 using System.IO;
-using System.Text;
 using TimeSaver.Config;
 
 namespace TimeSaver.Ui
 {
     /// <summary>
-    /// Window geometry and close behaviour, stored in launcher\state.json.
-    /// Kept separate from the app's config so a corrupt state file can never stop the app: every
-    /// failure falls back to defaults.
+    /// Window geometry and launcher preferences, stored in launcher\state.json.
+    /// Kept separate from tool configs so a corrupt state file can never stop the app:
+    /// every failure falls back to safe defaults.
     /// </summary>
     public sealed class WindowStateStore
     {
@@ -20,6 +19,16 @@ namespace TimeSaver.Ui
         /// <summary>true = closing the window hides it to the tray instead of exiting.</summary>
         public bool CloseToTray = true;
         public bool AskedClosePreference;
+        /// <summary>"dark" or "light".</summary>
+        public string ThemeMode = "dark";
+        /// <summary>true = force stop terminates the child process tree as well.</summary>
+        public bool KillProcessTree = true;
+
+        public bool IsDarkTheme
+        {
+            get { return !string.Equals(ThemeMode, "light", StringComparison.OrdinalIgnoreCase); }
+            set { ThemeMode = value ? "dark" : "light"; }
+        }
 
         public static WindowStateStore Load(string path)
         {
@@ -27,7 +36,7 @@ namespace TimeSaver.Ui
             try
             {
                 if (!File.Exists(path)) return state;
-                JsonDocument document = JsonDocument.Parse(File.ReadAllText(path, new UTF8Encoding(false)));
+                JsonDocument document = JsonDocument.Parse(File.ReadAllText(path));
                 JsonValue root = document.Root;
                 if (root == null) return state;
 
@@ -48,6 +57,15 @@ namespace TimeSaver.Ui
                 if (value != null && value.TryGetBool(out flag)) state.CloseToTray = flag;
                 value = root.Get("askedClosePreference");
                 if (value != null && value.TryGetBool(out flag)) state.AskedClosePreference = flag;
+                value = root.Get("killProcessTree");
+                if (value != null && value.TryGetBool(out flag)) state.KillProcessTree = flag;
+
+                value = root.Get("themeMode");
+                if (value != null && value.Kind == JsonKind.String)
+                {
+                    if (string.Equals(value.Text, "light", StringComparison.OrdinalIgnoreCase)) state.ThemeMode = "light";
+                    else if (string.Equals(value.Text, "dark", StringComparison.OrdinalIgnoreCase)) state.ThemeMode = "dark";
+                }
                 return state;
             }
             catch
@@ -68,17 +86,17 @@ namespace TimeSaver.Ui
                 root.Set("maximized", JsonValue.NewBool(Maximized));
                 root.Set("closeToTray", JsonValue.NewBool(CloseToTray));
                 root.Set("askedClosePreference", JsonValue.NewBool(AskedClosePreference));
+                root.Set("themeMode", JsonValue.NewString(IsDarkTheme ? "dark" : "light"));
+                root.Set("killProcessTree", JsonValue.NewBool(KillProcessTree));
 
                 string directory = Path.GetDirectoryName(path);
                 if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory)) Directory.CreateDirectory(directory);
-                string temp = path + ".tmp";
-                File.WriteAllText(temp, "{\r\n" + RenderManually(root) + "\r\n}\r\n", new UTF8Encoding(false));
-                if (File.Exists(path)) File.Replace(temp, path, null, true);
-                else File.Move(temp, path);
+                JsonDocument doc = new JsonDocument { Root = root, TrailingNewLine = true };
+                TextFile.WriteUtf8Atomic(path, doc.Render());
             }
             catch
             {
-                // geometry is a convenience; never fail the app over it
+                // preferences are a convenience; never fail the app over them
             }
         }
 
@@ -86,27 +104,6 @@ namespace TimeSaver.Ui
         {
             if (double.IsNaN(value) || double.IsInfinity(value)) return JsonValue.NewNull();
             return JsonValue.NewNumber(value);
-        }
-
-        private static string RenderManually(JsonValue root)
-        {
-            StringBuilder builder = new StringBuilder();
-            for (int i = 0; i < root.Members.Count; i++)
-            {
-                if (i > 0) builder.Append(",\r\n");
-                builder.Append("  \"").Append(root.Members[i].Key).Append("\": ");
-                JsonValue value = root.Members[i].Value;
-                if (value.Kind == JsonKind.Number)
-                {
-                    double number;
-                    if (value.TryGetDouble(out number) && double.IsNaN(number)) builder.Append("null");
-                    else builder.Append(value.Text);
-                }
-                else if (value.Kind == JsonKind.Bool) builder.Append(value.Bool ? "true" : "false");
-                else if (value.Kind == JsonKind.Null) builder.Append("null");
-                else builder.Append("\"").Append(value.Text).Append("\"");
-            }
-            return builder.ToString();
         }
     }
 }

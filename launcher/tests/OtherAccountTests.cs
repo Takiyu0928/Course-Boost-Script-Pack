@@ -77,35 +77,29 @@ namespace TimeSaver.Tests
             try
             {
                 FrameworkElement content = OffscreenUi.Layout(window);
-                ListBox tools = OffscreenUi.FindFirst<ListBox>(content);
-                TabControl tabs = OffscreenUi.FindFirst<TabControl>(content);
-                for (int i = 0; i < 4; i++)
-                {
-                    tools.SelectedIndex = i;
-                    OffscreenUi.SelectTab(tabs, "启动");
-                    OffscreenUi.Relayout(content);
-                    Button entry = OffscreenUi.FindButton(content, "账号配置");
-                    runner.True("工具 " + i + " 有账号入口", entry != null);
-                    runner.True("工具 " + i + " 有路径探测入口", OffscreenUi.FindButton(content, "探测启动路径") != null);
-                    OffscreenUi.Click(entry);
-                    OffscreenUi.Relayout(content);
-                    runner.Equal("工具 " + i + " 进入设置页", "设置", Convert.ToString(((TabItem)tabs.SelectedItem).Header));
-                    if (i == 2) runner.True("domooc 显示网页登录按钮", OffscreenUi.FindButton(tabs, "打开 MOOC 登录页面") != null);
-                    if (i == 3)
-                    {
-                        foreach (TextBox box in OffscreenUi.FindAll<TextBox>(tabs))
-                            if (box.Name == "XuexitongUsername") box.Text = "new-user";
-                        foreach (PasswordBox box in OffscreenUi.FindAll<PasswordBox>(tabs))
-                            if (box.Name == "XuexitongPassword") box.Password = "new-password";
-                        OffscreenUi.Click(OffscreenUi.FindButton(tabs, "保存账号"));
-                        OffscreenUi.Relayout(content);
-                        runner.Equal("界面写入学习通账号", "new-user", Read(path).Get("phone_number").Text);
-                        runner.Equal("界面写入学习通密码", "new-password", Read(path).Get("password").Text);
-                        runner.Equal("界面保留学习通 API", "test-api", Read(path).Get("API").Text);
-                        foreach (PasswordBox box in OffscreenUi.FindAll<PasswordBox>(tabs))
-                            runner.Equal("保存后不回显学习通密码", "", box.Password);
-                    }
-                }
+
+                // domooc view shows web login directly on single workspace page
+                window.SelectToolById("domooc");
+                content = OffscreenUi.Layout(window);
+                runner.True("domooc 显示网页登录按钮", OffscreenUi.FindButton(content, "打开 MOOC 登录页面") != null);
+
+                // xuexitong view edits and saves directly with zero modal confirm
+                window.SelectToolById("xuexitong");
+                content = OffscreenUi.Layout(window);
+                foreach (TextBox box in OffscreenUi.FindAll<TextBox>(content))
+                    if (box.Name == "XuexitongUsername") box.Text = "new-user";
+                foreach (PasswordBox box in OffscreenUi.FindAll<PasswordBox>(content))
+                    if (box.Name == "XuexitongPassword") box.Password = "new-password";
+                OffscreenUi.Click(OffscreenUi.FindButton(content, "保存配置"));
+                content = OffscreenUi.Layout(window);
+
+                runner.Equal("界面写入学习通账号", "new-user", Read(path).Get("phone_number").Text);
+                runner.Equal("界面写入学习通密码", "new-password", Read(path).Get("password").Text);
+                runner.Equal("界面保留学习通 API", "test-api", Read(path).Get("API").Text);
+                foreach (PasswordBox box in OffscreenUi.FindAll<PasswordBox>(content))
+                    if (box.Name == "XuexitongPassword")
+                        runner.Equal("保存后不回显学习通密码", "", box.Password);
+
                 runner.True("账号配置无错误弹窗", !alerted);
                 runner.True("学习通密码不写入日志", context.Log.Tail(500).IndexOf("new-password", StringComparison.Ordinal) < 0);
             }

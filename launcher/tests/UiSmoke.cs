@@ -1,9 +1,11 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 using TimeSaver.App;
 using TimeSaver.Core;
 using TimeSaver.Ui;
@@ -11,82 +13,97 @@ using TimeSaver.Ui;
 namespace TimeSaver.Tests
 {
     /// <summary>
-    /// UI smoke test without a human looking at the screen: the window is created off-screen,
-    /// laid out, and the tab strip / action buttons are inspected through the visual tree.
-    ///
-    /// It verifies the two review points that were raised: "设置" must be reachable as its own tab
-    /// (not buried under long explanatory text), and 正常停止 / 强制结束 must be disabled while the
-    /// tool is not running.
+    /// Off-screen UI smoke test for the redesigned 2-column master-detail launcher.
+    /// Verifies layout, original app icon preservation, dual-theme switching, global navigation,
+    /// removal of defensive clutter, and delegates to Draft / Account UI suites.
     /// </summary>
     public static class UiSmoke
     {
         public static int Run()
         {
             Runner runner = new Runner();
-            runner.Section("界面契约（离屏渲染，不需要人工看点）");
+            runner.Section("新版界面契约（离屏渲染）");
 
             string root = Temp.NewDirectory("uiroot");
             PathResolver paths = PathResolver.ForRoot(root);
             LauncherContext context = LauncherContext.Create(paths);
 
             WindowStateStore state = new WindowStateStore();
-            state.CloseToTray = false; // let Close() really close during the test
+            state.CloseToTray = false;
+            state.IsDarkTheme = true;
 
-            MainWindow.SuppressTrayForTests = true; // 不创建托盘图标：测试不产生任何桌面可见元素
-
-            MainWindow window = new MainWindow(context, state, Path.Combine(root, "state.json"));
-            window.Width = 1200;
-            window.Height = 820;
+            MainWindow.SuppressTrayForTests = true;
+            string statePath = Path.Combine(root, "state.json");
+            MainWindow window = new MainWindow(context, state, statePath);
+            window.Width = 1040;
+            window.Height = 700;
 
             try
             {
-                // 只做测量/布局，不 Show()：不打开窗口、不抢焦点
                 FrameworkElement content = OffscreenUi.Layout(window);
 
-                List<TabItem> tabs = new List<TabItem>();
-                List<Button> buttons = new List<Button>();
-                List<TextBlock> texts = new List<TextBlock>();
-                Collect(content, tabs, buttons, texts);
+                runner.True("保留原始应用图标", window.Icon != null, "window.Icon 为 null");
 
-                List<string> headers = new List<string>();
-                for (int i = 0; i < tabs.Count; i++) headers.Add(Convert.ToString(tabs[i].Header));
-                runner.True("存在 5 个页签", tabs.Count == 5, "实际 " + tabs.Count + ": " + string.Join("/", headers.ToArray()));
-                runner.True("页签包含 启动/设置/备份/诊断/帮助",
-                    headers.Contains("启动") && headers.Contains("设置") && headers.Contains("备份") &&
-                    headers.Contains("诊断") && headers.Contains("帮助"), string.Join("/", headers.ToArray()));
+                List<TabControl> tabs = OffscreenUi.FindAll<TabControl>(content);
+                runner.EqualInt("移除旧版 5 页签 TabControl", 0, tabs.Count);
 
-                Button stopButton = FindButton(buttons, "正常停止");
-                Button forceButton = FindButton(buttons, "强制结束");
-                Button launchButton = FindButton(buttons, "启动");
-                runner.True("存在“启动”按钮", launchButton != null, "未找到");
-                runner.True("存在“正常停止”按钮", stopButton != null, "未找到");
-                runner.True("存在“强制结束”按钮", forceButton != null, "未找到");
-                runner.True("未运行时“正常停止”被禁用", stopButton != null && !stopButton.IsEnabled,
-                    stopButton == null ? "缺少按钮" : "IsEnabled=" + stopButton.IsEnabled);
-                runner.True("未运行时“强制结束”被禁用", forceButton != null && !forceButton.IsEnabled,
-                    forceButton == null ? "缺少按钮" : "IsEnabled=" + forceButton.IsEnabled);
+                Button primaryBtn = FindButtonByName(content, "PrimaryActionButton");
+                runner.True("顶部存在主操作按钮（启动）", primaryBtn != null, "未找到 PrimaryActionButton");
+                runner.Equal("未运行时主按钮文案为 ▶ 启动", "▶ 启动", primaryBtn == null ? "" : Convert.ToString(primaryBtn.Content));
 
-                bool crowded = false;
-                string crowdedDetail = string.Empty;
+                Button toolboxBtn = FindButtonByName(content, "NavToolboxButton");
+                Button settingsBtn = FindButtonByName(content, "NavSettingsButton");
+                Button themeBtn = FindButtonByName(content, "ThemeToggleButton");
+                runner.True("侧栏存在工具箱入口", toolboxBtn != null);
+                runner.True("侧栏存在启动器设置入口", settingsBtn != null);
+                runner.True("侧栏存在深浅色一键切换按钮", themeBtn != null);
+
+                // Verify dark <-> light toggle works cleanly & persists
+                runner.True("初始为深色主题", window.IsDarkTheme && Theme.IsDark);
+                OffscreenUi.Click(themeBtn);
+                content = OffscreenUi.Layout(window);
+                runner.True("点击切换后变为浅色主题", !window.IsDarkTheme && !Theme.IsDark);
+                runner.True("主题偏好已持久化到 state.json", !WindowStateStore.Load(statePath).IsDarkTheme);
+
+                Button themeBtn2 = FindButtonByName(content, "ThemeToggleButton");
+                OffscreenUi.Click(themeBtn2);
+                content = OffscreenUi.Layout(window);
+                runner.True("再次点击切回深色主题", window.IsDarkTheme && Theme.IsDark);
+
+                // Verify Toolbox & Settings views render cleanly
+                OffscreenUi.Click(FindButtonByName(content, "NavToolboxButton"));
+                content = OffscreenUi.Layout(window);
+                runner.Equal("切换到工具箱视图", "toolbox", window.ActiveView);
+
+                OffscreenUi.Click(FindButtonByName(content, "NavSettingsButton"));
+                content = OffscreenUi.Layout(window);
+                runner.Equal("切换到启动器设置视图", "settings", window.ActiveView);
+
+                // Verify no long defensive GPT boilerplate paragraphs remain on tool pages
+                window.SelectToolById("xuexitong");
+                content = OffscreenUi.Layout(window);
+                List<TextBlock> texts = OffscreenUi.FindAll<TextBlock>(content);
+                bool hasDefensiveBanner = false;
                 for (int i = 0; i < texts.Count; i++)
                 {
-                    string value = texts[i].Text ?? string.Empty;
-                    if (value.Length > 160)
-                    {
-                        crowded = true;
-                        crowdedDetail = "找到 " + value.Length + " 字的说明段落（应折叠进帮助页）";
-                        break;
-                    }
+                    string v = texts[i].Text ?? string.Empty;
+                    if (v.IndexOf("入口待确认", StringComparison.Ordinal) >= 0 ||
+                        v.IndexOf("运行中只代表进程活着", StringComparison.Ordinal) >= 0)
+                        hasDefensiveBanner = true;
                 }
-                runner.True("启动页没有超长说明段落", !crowded, crowdedDetail);
+                runner.True("学习通页面已清除防御性红框与免责文案", !hasDefensiveBanner);
 
-                bool mentionsHonesty = false;
-                for (int i = 0; i < texts.Count; i++)
+                window.SelectToolById("domooc");
+                content = OffscreenUi.Layout(window);
+                Button domoocAction = FindButtonByName(content, "PrimaryActionButton");
+                OffscreenUi.Click(domoocAction);
+                runner.True("domooc 预检期间按钮显示后台操作", !domoocAction.IsEnabled);
+                runner.True("预检失败后在 UI 线程恢复按钮", SpinWait.SpinUntil(delegate
                 {
-                    string value = texts[i].Text ?? string.Empty;
-                    if (value.IndexOf("课程进度以工具自身界面和平台显示为准", StringComparison.Ordinal) >= 0) mentionsHonesty = true;
-                }
-                runner.True("启动页保留了简短的真实性提示", mentionsHonesty, "未找到该提示");
+                    Dispatcher.CurrentDispatcher.Invoke((Action)delegate { }, DispatcherPriority.ApplicationIdle);
+                    Button currentAction = FindButtonByName(OffscreenUi.Layout(window), "PrimaryActionButton");
+                    return currentAction != null && currentAction.IsEnabled;
+                }, 3000));
             }
             catch (Exception error)
             {
@@ -94,6 +111,7 @@ namespace TimeSaver.Tests
             }
             finally
             {
+                window.Close();
                 MainWindow.SuppressTrayForTests = false;
                 Temp.CleanupAll();
             }
@@ -106,37 +124,18 @@ namespace TimeSaver.Tests
             }
             catch (Exception error)
             {
-                runner.True("草稿测试可执行", false, error.GetType().Name + ": " + error.Message);
+                runner.True("草稿与账号界面测试可执行", false, error.GetType().Name + ": " + error.Message);
             }
 
             return runner.Summarize();
         }
 
-        private static Button FindButton(List<Button> buttons, string text)
+        private static Button FindButtonByName(DependencyObject root, string name)
         {
+            List<Button> buttons = OffscreenUi.FindAll<Button>(root);
             for (int i = 0; i < buttons.Count; i++)
-            {
-                string content = Convert.ToString(buttons[i].Content);
-                if (string.Equals(content, text, StringComparison.Ordinal)) return buttons[i];
-            }
+                if (string.Equals(buttons[i].Name, name, StringComparison.Ordinal)) return buttons[i];
             return null;
-        }
-
-        private static void Collect(DependencyObject root, List<TabItem> tabs, List<Button> buttons, List<TextBlock> texts)
-        {
-            if (root == null) return;
-            int count = VisualTreeHelper.GetChildrenCount(root);
-            for (int i = 0; i < count; i++)
-            {
-                DependencyObject child = VisualTreeHelper.GetChild(root, i);
-                TabItem tab = child as TabItem;
-                if (tab != null) tabs.Add(tab);
-                Button button = child as Button;
-                if (button != null) buttons.Add(button);
-                TextBlock block = child as TextBlock;
-                if (block != null) texts.Add(block);
-                Collect(child, tabs, buttons, texts);
-            }
         }
     }
 }

@@ -53,9 +53,7 @@ namespace TimeSaver.Model
                 foreach (string key in new string[] { "cour", "file_name" })
                     root.Set(key, JsonDocument.Parse("[]").Root);
             }
-            string temp = _path + ".timesaver-tmp";
-            File.WriteAllText(temp, document.Render(), new UTF8Encoding(false));
-            File.Replace(temp, _path, null, true);
+            TextFile.WriteUtf8Atomic(_path, document.Render());
             return backup;
         }
     }

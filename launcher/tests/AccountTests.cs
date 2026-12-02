@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Windows.Controls;
@@ -56,68 +57,110 @@ namespace TimeSaver.Tests
 
         public static void Ui(Runner runner)
         {
-            runner.Section("Unipus 账号入口与双密码草稿（离屏）");
+            runner.Section("Unipus 统一配置页与多账号预设切换（离屏）");
             string root = Temp.NewDirectory("account-ui");
             Directory.CreateDirectory(Path.Combine(root, "launcher"));
             string tool = Path.Combine(root, "UnipusAI-v3.6-windows-x86-64");
             Directory.CreateDirectory(tool);
             string path = Path.Combine(tool, "config.json");
             File.WriteAllText(path, Fixture, new UTF8Encoding(false));
+            string executable = Path.Combine(tool, "UnipusAI.exe");
+            File.Copy(typeof(AccountTests).Assembly.Location, executable);
             LauncherContext context = LauncherContext.Create(PathResolver.ForRoot(root));
+            context.Profiles.Upsert("unipus", "小号预设", "preset-user", "preset-pass");
+
             MainWindow.SuppressTrayForTests = true;
             MainWindow window = new MainWindow(context, new WindowStateStore { CloseToTray = false }, Path.Combine(root, "state.json"));
-            window.ConfirmHook = delegate { return true; };
+            int confirmCount = 0;
+            window.ConfirmHook = delegate { confirmCount++; return true; };
             bool alerted = false;
             window.AlertHook = delegate { alerted = true; };
             try
             {
+                window.SelectToolById("unipus");
                 System.Windows.FrameworkElement content = OffscreenUi.Layout(window);
-                ListBox tools = OffscreenUi.FindFirst<ListBox>(content);
-                tools.SelectedIndex = 1;
-                OffscreenUi.Relayout(content);
-                TabControl tabs = OffscreenUi.FindFirst<TabControl>(content);
-                Button entry = OffscreenUi.FindButton(content, "账号配置");
-                runner.True("启动页显示账号配置入口", entry != null);
-                OffscreenUi.Click(entry);
-                OffscreenUi.Relayout(content);
-                runner.Equal("账号入口打开设置页", "设置", Convert.ToString(((TabItem)tabs.SelectedItem).Header));
-                PasswordBox accountPassword = FindPassword(tabs, "UnipusPassword");
+
+                PasswordBox accountPassword = FindPassword(content, "UnipusPassword");
+                PasswordBox apiKey = FindPassword(content, "UnipusApiKey");
                 runner.Equal("账号密码默认不回显", "", accountPassword.Password);
-                foreach (TextBox box in OffscreenUi.FindAll<TextBox>(tabs))
+                runner.Equal("API Key 默认不回显", "", apiKey.Password);
+
+                foreach (TextBox box in OffscreenUi.FindAll<TextBox>(content))
                     if (box.Name == "UnipusUsername") box.Text = "new-user";
                 accountPassword.Password = "account-draft";
-                foreach (PasswordBox box in OffscreenUi.FindAll<PasswordBox>(tabs))
-                    if (box.Name != "UnipusPassword") box.Password = "api-draft";
-                tools.SelectedIndex = 0;
-                tools.SelectedIndex = 1;
-                OffscreenUi.Relayout(content);
-                runner.Equal("切换工具保留账号密码草稿", "account-draft", FindPassword(tabs, "UnipusPassword").Password);
-                // AI save must preserve unsaved account values/password separately.
-                OffscreenUi.Click(OffscreenUi.FindButton(tabs, "保存设置"));
-                OffscreenUi.Relayout(content);
-                runner.Equal("AI 保存只写 API Key", "api-draft", Read(path).Get("api_key").Text);
-                runner.Equal("AI 保存不写账号密码草稿", "old-password", Read(path).Get("password").Text);
-                runner.Equal("AI 保存保留账号密码草稿", "account-draft", FindPassword(tabs, "UnipusPassword").Password);
-                OffscreenUi.Click(OffscreenUi.FindButton(tabs, "保存账号"));
-                OffscreenUi.Relayout(content);
-                runner.Equal("账号按钮保存新账号", "new-user", Read(path).Get("username").Text);
-                runner.Equal("账号按钮保存正确密码", "account-draft", Read(path).Get("password").Text);
-                runner.Equal("账号保存保留 API Key", "api-draft", Read(path).Get("api_key").Text);
-                runner.Equal("保存后清除内存密码输入", "", FindPassword(tabs, "UnipusPassword").Password);
-                FindPassword(tabs, "UnipusPassword").Password = "second-password";
-                foreach (PasswordBox box in OffscreenUi.FindAll<PasswordBox>(tabs))
-                    if (box.Name != "UnipusPassword") box.Password = "second-api";
-                OffscreenUi.Click(OffscreenUi.FindButton(tabs, "保存账号"));
-                OffscreenUi.Relayout(content);
-                foreach (PasswordBox box in OffscreenUi.FindAll<PasswordBox>(tabs))
-                    if (box.Name != "UnipusPassword") runner.Equal("账号保存保留 API 密钥草稿", "second-api", box.Password);
-                runner.Equal("账号保存不提前写入 API 草稿", "api-draft", Read(path).Get("api_key").Text);
-                OffscreenUi.Click(OffscreenUi.FindButton(tabs, "保存设置"));
-                OffscreenUi.Relayout(content);
-                runner.Equal("分别保存后的密码正确", "second-password", Read(path).Get("password").Text);
-                runner.Equal("分别保存后的 API Key 正确", "second-api", Read(path).Get("api_key").Text);
+                apiKey.Password = "api-draft";
+
+                // Switch tool and come back: both secrets stay in memory draft
+                window.SelectToolById("autovisor");
+                OffscreenUi.Layout(window);
+                window.SelectToolById("unipus");
+                content = OffscreenUi.Layout(window);
+                runner.Equal("切换工具保留账号密码草稿", "account-draft", FindPassword(content, "UnipusPassword").Password);
+                runner.Equal("切换工具保留 API Key 草稿", "api-draft", FindPassword(content, "UnipusApiKey").Password);
+
+                // Unified save writes both account and AI settings in one click with zero modal confirm
+                OffscreenUi.Click(OffscreenUi.FindButton(content, "保存配置"));
+                content = OffscreenUi.Layout(window);
+                runner.EqualInt("统一保存无二次弹窗", 0, confirmCount);
+                runner.Equal("统一保存写入新账号", "new-user", Read(path).Get("username").Text);
+                runner.Equal("统一保存写入新密码", "account-draft", Read(path).Get("password").Text);
+                runner.Equal("统一保存写入新 API Key", "api-draft", Read(path).Get("api_key").Text);
+                runner.Equal("统一保存换号清除旧会话", "", Read(path).Get("cookie").Text);
+                runner.Equal("保存后清除内存账号密码", "", FindPassword(content, "UnipusPassword").Password);
+                runner.Equal("保存后清除内存 API Key", "", FindPassword(content, "UnipusApiKey").Password);
+
+                // Apply saved multi-account profile via picker
+                ComboBox picker = null;
+                foreach (ComboBox cb in OffscreenUi.FindAll<ComboBox>(content))
+                    if (cb.Name == "ProfilePicker_unipus") picker = cb;
+                runner.True("存在多账号预设下拉框", picker != null && picker.Items.Count == 2);
+                picker.SelectedIndex = 1;
+                content = OffscreenUi.Layout(window);
+                OffscreenUi.Click(OffscreenUi.FindButton(content, "保存配置"));
+                content = OffscreenUi.Layout(window);
+                runner.Equal("预设切换写入账号", "preset-user", Read(path).Get("username").Text);
+                runner.Equal("预设切换写入密码", "preset-pass", Read(path).Get("password").Text);
+                runner.Equal("预设切换保留 API Key", "api-draft", Read(path).Get("api_key").Text);
+
+                OffscreenUi.Click(OffscreenUi.FindButton(content, "+ 存为预设"));
+                content = OffscreenUi.Layout(window);
+                var profiles = AccountProfileStore.Load(context.Paths.AccountProfilesFile).List("unipus");
+                runner.EqualInt("界面无弹窗保存账号预设", 2, profiles.Count);
+                runner.Equal("同账号可从工具配置读取密码", "preset-pass", profiles[1].Password);
+                foreach (ComboBox cb in OffscreenUi.FindAll<ComboBox>(content))
+                    if (cb.Name == "ProfilePicker_unipus") cb.SelectedIndex = 2;
+                content = OffscreenUi.Layout(window);
+                OffscreenUi.Click(OffscreenUi.FindButton(content, "删除"));
+                runner.EqualInt("界面删除账号预设后写回本地文件", 1, AccountProfileStore.Load(context.Paths.AccountProfilesFile).List("unipus").Count);
+                content = OffscreenUi.Layout(window);
+
+                FindPassword(content, "UnipusPassword").Password = "draft-while-running";
+                string before = File.ReadAllText(path);
+                using (Process external = Process.Start(new ProcessStartInfo
+                {
+                    FileName = executable,
+                    Arguments = "--sleep 20000",
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                }))
+                {
+                    try
+                    {
+                        int pid = external.Id;
+                        runner.True("测试入口已作为外部实例启动", System.Threading.SpinWait.SpinUntil(
+                            () => ProcessSupervisor.FindRunningByExecutable(executable).Contains(pid), 2000));
+                        OffscreenUi.Click(OffscreenUi.FindButton(content, "保存配置"));
+                        runner.True("保存期间外部实例保持运行", !external.HasExited);
+                        runner.Equal("运行期间保存保留原配置", before, File.ReadAllText(path));
+                        runner.Equal("运行期间保存保留草稿", "draft-while-running", FindPassword(content, "UnipusPassword").Password);
+                        runner.EqualInt("运行期间保存无确认弹窗", 0, confirmCount);
+                    }
+                    finally { if (!external.HasExited) external.Kill(); external.WaitForExit(2000); }
+                }
+
                 runner.True("没有错误弹窗", !alerted);
                 runner.True("日志不含账号密码", context.Log.Tail(500).IndexOf("account-draft", StringComparison.Ordinal) < 0);
+                runner.True("预设日志不含账号名称", context.Log.Tail(500).IndexOf("preset-user", StringComparison.Ordinal) < 0);
                 runner.True("窗口状态不含密码", !File.Exists(Path.Combine(root, "state.json")) || File.ReadAllText(Path.Combine(root, "state.json")).IndexOf("account-draft", StringComparison.Ordinal) < 0);
             }
             finally

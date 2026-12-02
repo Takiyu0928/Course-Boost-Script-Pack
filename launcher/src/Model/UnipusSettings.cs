@@ -204,11 +204,7 @@ namespace TimeSaver.Model
             if (apiKeyChange == SecretChange.Replace) root.Set("api_key", JsonValue.NewString(newApiKey ?? string.Empty));
             else if (apiKeyChange == SecretChange.Clear) root.Set("api_key", JsonValue.NewString(string.Empty));
 
-            string rendered = _document.Render();
-            string temp = _path + ".timesaver-tmp";
-            File.WriteAllText(temp, rendered, new UTF8Encoding(false));
-            if (File.Exists(_path)) File.Replace(temp, _path, null, true);
-            else File.Move(temp, _path);
+            TextFile.WriteUtf8Atomic(_path, _document.Render());
 
             ApiKeyConfigured = apiKeyChange == SecretChange.Replace
                 ? !string.IsNullOrEmpty(newApiKey)
@@ -249,10 +245,111 @@ namespace TimeSaver.Model
                 foreach (string key in new string[] { "course_id", "class_id", "curricula_id", "u_school", "publish_version" })
                     root.Set(key, JsonValue.NewString(string.Empty));
             }
-            string temp = _path + ".timesaver-tmp";
-            File.WriteAllText(temp, latest._document.Render(), new UTF8Encoding(false));
-            File.Replace(temp, _path, null, true);
+            TextFile.WriteUtf8Atomic(_path, latest._document.Render());
             return backupPath;
+        }
+
+        /// <summary>
+        /// Unified save for both AI settings and U-Campus account fields in a single atomic write and single backup.
+        /// Preserves session/course reset semantics when switching accounts or changing password.
+        /// </summary>
+        public string SaveAll(
+            BackupService backups,
+            string username,
+            SecretChange passwordChange,
+            string newPassword,
+            SecretChange apiKeyChange,
+            string newApiKey)
+        {
+            if (_document == null || _document.Root == null)
+                throw new InvalidOperationException("必须先 Load 再 Save");
+            if (double.IsNaN(Temperature) || double.IsInfinity(Temperature))
+                throw new ArgumentOutOfRangeException("Temperature", Temperature,
+                    "temperature 必须是有限数值");
+            if (MaxTokens < 1) throw new ArgumentOutOfRangeException("MaxTokens", MaxTokens, "max_tokens 必须是正整数");
+            if (IntervalMs < 0) throw new ArgumentOutOfRangeException("IntervalMs", IntervalMs, "interval_ms 不能为负");
+
+            UnipusSettings latest = Load(_path);
+            if (apiKeyChange == SecretChange.Keep && latest.ApiKeyConfigured && !SameApiOrigin(latest.BaseUrl, BaseUrl))
+                throw new ArgumentException("接口地址已更换，请输入新接口的 API Key，或点击「清除」。");
+            string trimmedUser = (username ?? string.Empty).Trim();
+            bool accountChanged = !string.Equals(latest.Username, trimmedUser, StringComparison.Ordinal) ||
+                                  passwordChange != SecretChange.Keep;
+            bool switching = !string.Equals(latest.Username, trimmedUser, StringComparison.Ordinal);
+
+            if (accountChanged)
+            {
+                if (trimmedUser.Length == 0 && (switching || passwordChange == SecretChange.Replace))
+                    throw new ArgumentException("请填写 U 校园账号。");
+                if (switching && trimmedUser.Length > 0 && (passwordChange != SecretChange.Replace || string.IsNullOrEmpty(newPassword)))
+                    throw new ArgumentException("更换账号时请同时填写该账号的密码。");
+                if (passwordChange == SecretChange.Replace && string.IsNullOrEmpty(newPassword))
+                    throw new ArgumentException("新密码不能为空。");
+            }
+
+            string backupPath = string.Empty;
+            if (backups != null)
+            {
+                BackupEntry entry = backups.Create("unipus", _path);
+                if (entry != null) backupPath = entry.FilePath;
+            }
+
+            JsonValue root = latest._document.Root;
+            root.Set("base_url", JsonValue.NewString(BaseUrl ?? string.Empty));
+            root.Set("model", JsonValue.NewString(Model ?? string.Empty));
+            root.Set("learning_strategy", JsonValue.NewString(
+                string.IsNullOrEmpty(LearningStrategy) ? "learn_all_compusory_course" : LearningStrategy));
+            root.Set("max_tokens", JsonValue.NewNumber(MaxTokens));
+            root.Set("temperature", JsonValue.NewNumber(Temperature));
+            root.Set("interval_ms", JsonValue.NewNumber(IntervalMs));
+            root.Set("whisper_enabled", JsonValue.NewBool(WhisperEnabled));
+            root.Set("whisper_model", JsonValue.NewString(string.IsNullOrEmpty(WhisperModel) ? "base" : WhisperModel));
+            root.Set("whisper_language", JsonValue.NewString(string.IsNullOrEmpty(WhisperLanguage) ? "auto" : WhisperLanguage));
+
+            if (apiKeyChange == SecretChange.Replace) root.Set("api_key", JsonValue.NewString(newApiKey ?? string.Empty));
+            else if (apiKeyChange == SecretChange.Clear) root.Set("api_key", JsonValue.NewString(string.Empty));
+
+            if (accountChanged)
+            {
+                root.Set("username", JsonValue.NewString(trimmedUser));
+                if (passwordChange == SecretChange.Replace) root.Set("password", JsonValue.NewString(newPassword));
+                else if (passwordChange == SecretChange.Clear) root.Set("password", JsonValue.NewString(string.Empty));
+                if (switching || passwordChange != SecretChange.Keep)
+                {
+                    foreach (string key in new string[] { "cookie", "authorization", "refresh_token", "open_id", "x_annotator_auth_token" })
+                        root.Set(key, JsonValue.NewString(string.Empty));
+                    foreach (string key in new string[] { "jwt_expire", "rt_expire" })
+                        root.Set(key, JsonValue.NewNumber(0));
+                }
+                if (switching)
+                {
+                    foreach (string key in new string[] { "course_id", "class_id", "curricula_id", "u_school", "publish_version" })
+                        root.Set(key, JsonValue.NewString(string.Empty));
+                }
+            }
+
+            TextFile.WriteUtf8Atomic(_path, latest._document.Render());
+
+            _document = latest._document;
+            if (accountChanged)
+            {
+                Username = trimmedUser;
+                PasswordConfigured = passwordChange == SecretChange.Replace
+                    ? !string.IsNullOrEmpty(newPassword)
+                    : (passwordChange == SecretChange.Clear ? false : latest.PasswordConfigured);
+            }
+            ApiKeyConfigured = apiKeyChange == SecretChange.Replace
+                ? !string.IsNullOrEmpty(newApiKey)
+                : (apiKeyChange == SecretChange.Clear ? false : latest.ApiKeyConfigured);
+            return backupPath;
+        }
+
+        internal static bool SameApiOrigin(string first, string second)
+        {
+            if (string.Equals(first, second, StringComparison.Ordinal)) return true;
+            Uri left, right;
+            return Uri.TryCreate(first, UriKind.Absolute, out left) && Uri.TryCreate(second, UriKind.Absolute, out right) &&
+                left.Scheme == right.Scheme && left.IdnHost == right.IdnHost && left.Port == right.Port;
         }
 
         public string PathForDisplay { get { return _path; } }

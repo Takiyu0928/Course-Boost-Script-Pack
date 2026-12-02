@@ -101,26 +101,39 @@ namespace TimeSaver.Config
             if (!string.IsNullOrEmpty(directory) && !Directory.Exists(directory))
                 throw new DirectoryNotFoundException("配置目录不存在: " + directory);
 
-            string temp = snapshot.Path + ".timesaver-tmp";
+            string temp = snapshot.Path + "." + Guid.NewGuid().ToString("N") + ".timesaver-tmp";
             byte[] body = snapshot.Encoding.GetBytes(text);
-            using (FileStream stream = new FileStream(temp, FileMode.Create, FileAccess.Write, FileShare.None))
+            bool created = false;
+            try
             {
-                if (snapshot.HasBom && snapshot.Encoding is UTF8Encoding)
-                    stream.Write(new byte[] { 0xEF, 0xBB, 0xBF }, 0, 3);
-                else if (snapshot.HasBom && snapshot.Encoding is UnicodeEncoding)
-                    stream.Write(snapshot.Encoding.GetPreamble(), 0, snapshot.Encoding.GetPreamble().Length);
-                stream.Write(body, 0, body.Length);
-                stream.Flush(true);
+                using (FileStream stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    created = true;
+                    if (snapshot.HasBom && snapshot.Encoding is UTF8Encoding)
+                        stream.Write(new byte[] { 0xEF, 0xBB, 0xBF }, 0, 3);
+                    else if (snapshot.HasBom && snapshot.Encoding is UnicodeEncoding)
+                        stream.Write(snapshot.Encoding.GetPreamble(), 0, snapshot.Encoding.GetPreamble().Length);
+                    stream.Write(body, 0, body.Length);
+                    stream.Flush(true);
+                }
+                if (File.Exists(snapshot.Path)) File.Replace(temp, snapshot.Path, null, true);
+                else File.Move(temp, snapshot.Path);
+                created = false;
             }
+            finally
+            {
+                if (created)
+                {
+                    try { File.Delete(temp); }
+                    catch (IOException) { }
+                    catch (UnauthorizedAccessException) { }
+                }
+            }
+        }
 
-            if (File.Exists(snapshot.Path))
-            {
-                File.Replace(temp, snapshot.Path, null, true);
-            }
-            else
-            {
-                File.Move(temp, snapshot.Path);
-            }
+        public static void WriteUtf8Atomic(string path, string text)
+        {
+            Write(new Snapshot { Path = path, Encoding = new UTF8Encoding(false) }, text);
         }
 
         /// <summary>Write arbitrary text as UTF-8 (used for app-owned files such as logs).</summary>
