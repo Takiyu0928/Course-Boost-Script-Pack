@@ -16,6 +16,10 @@ import zipfile
 
 REPO=Path(__file__).resolve().parents[1]
 VERSION='v0.2.0'
+CLEAN_BASE=(
+ 'https://github.com/Takiyu0928/Course-Boost-Script-Pack/releases/download/v0.1.2/Course-Boost-Script-Pack-v0.1.2-windows-x64-full.zip',
+ '32e2a26cd7d6180bb837aa259ae1b26a15beb0154705819d4658530e28bd910c',
+)
 ASSETS={
  'autovisor.zip':('https://github.com/CXRunfree/Autovisor/releases/download/3.18.4/Autovisor-3.18.4-windows-amd64.zip','11cea9e9ac1d9f122041cd82c7e6befcc891487396f16e82386f06cf2f8ea32d'),
  'unipus.7z':('https://github.com/Zzj-klwgxdz/UnipusAI/releases/download/3.6/UnipusAI-v3.6-windows-x86-64.7z','8d63bbd34d1c65be7a2bf60bf1c02570ea5d280c90209668dfa37f2494d8ed43'),
@@ -59,8 +63,52 @@ def remove_generated(path,bundle):
     if path.is_dir(): shutil.rmtree(path)
     elif path.exists(): path.unlink()
 
+def verify_and_pack(bundle,output):
+    forbidden={'cookies.sqlite','places.sqlite','key4.db','logins.db','logins.json','sessionstore.jsonlz4'}
+    for file in bundle.rglob('*'):
+        if file.is_file() and (file.name in forbidden or file.suffix.lower()=='.log'):
+            remove_generated(file,bundle)
+    if list((bundle/'domooc_free/Profile/storage/default').glob('http*')): raise ValueError('Website storage included')
+    uni=bundle/'UnipusAI-v3.6-windows-x86-64'
+    if json.loads((uni/'config.json').read_text(encoding='utf-8'))['api_key']: raise ValueError('Unipus key not empty')
+    account=next((bundle/'xuexitong_shuake26.10').rglob('account_info.json'))
+    for key in ('phone_number','password','API'):
+        if json.loads(account.read_text(encoding='utf-8'))[key]: raise ValueError('Xuexitong credential not empty')
+    for filename in ('Autovisor-3.18.4-windows-amd64/Autovisor.exe','UnipusAI-v3.6-windows-x86-64/UnipusAI.exe','domooc_free/App/Firefox64/firefox.exe','xuexitong_shuake26.10/exe)/start.exe','xuexitong_shuake26.10/exe)/task/main.exe'):
+        if not (bundle/filename).is_file(): raise ValueError('Missing entry: '+filename)
+    name='Course-Boost-Script-Pack-'+VERSION+'-windows-x64-full.zip'
+    archive=output/name
+    with zipfile.ZipFile(archive,'x',zipfile.ZIP_DEFLATED,compresslevel=6) as target:
+        for file in sorted(bundle.rglob('*')):
+            if file.is_file(): target.write(file,file.relative_to(bundle).as_posix())
+    checksum=output/'SHA256SUMS-full.txt'
+    checksum.write_text(digest(archive)+'  '+name+'\n',encoding='ascii')
+    print(json.dumps({'zip':str(archive),'bytes':archive.stat().st_size,'sha256':digest(archive),'files':len([p for p in bundle.rglob('*') if p.is_file()])}),flush=True)
+
+def build_from_clean_base(output,work,bundle,downloads):
+    base_url,base_sha=CLEAN_BASE
+    base_zip=downloads/'clean-base.zip'
+    print('Downloading pinned clean base bundle',flush=True)
+    actual=download(base_url,base_zip,base_sha)
+    unzip(base_zip,bundle)
+    shutil.copy2(REPO/'TimeSaver.exe',bundle/'TimeSaver.exe')
+    shutil.copy2(REPO/'README.md',bundle/'README.md')
+    if (bundle/'docs').exists(): remove_generated(bundle/'docs',bundle)
+    shutil.copytree(REPO/'docs',bundle/'docs')
+    uni=bundle/'UnipusAI-v3.6-windows-x86-64'
+    for name in ('Import-Missing-Units.cmd','U校园使用说明.md'):
+        shutil.copy2(REPO/'docs/unipus'/name,uni/name)
+    (bundle/'launcher').mkdir(exist_ok=True)
+    contents_path=bundle/'PACK-CONTENTS.json'
+    provenance=json.loads(contents_path.read_text(encoding='utf-8')) if contents_path.is_file() else {}
+    provenance['clean_base']={'url':base_url,'sha256':actual}
+    contents_path.write_text(json.dumps(provenance,ensure_ascii=False,indent=2),encoding='utf-8')
+    verify_and_pack(bundle,output)
+
 def main():
-    output=Path(sys.argv[1] if len(sys.argv)>1 else REPO/'dist').resolve()
+    args=[a for a in sys.argv[1:] if a!='--from-clean-base']
+    use_base='--from-clean-base' in sys.argv[1:]
+    output=Path(args[0] if args else REPO/'dist').resolve()
     output.mkdir(parents=True,exist_ok=True)
     work=output/'full-pack-work'
     work.mkdir(exist_ok=False)
@@ -68,6 +116,9 @@ def main():
     bundle.mkdir()
     downloads=work/'downloads'
     downloads.mkdir()
+    if use_base:
+        build_from_clean_base(output,work,bundle,downloads)
+        return
     provenance={}
     seven=shutil.which('7z') or r'C:\7-Zip\7z.exe'
     for name,(url,expected) in ASSETS.items():
@@ -145,23 +196,6 @@ def main():
     shutil.copytree(REPO/'docs',bundle/'docs')
     (bundle/'launcher').mkdir(exist_ok=True)
     (bundle/'PACK-CONTENTS.json').write_text(json.dumps(provenance,ensure_ascii=False,indent=2),encoding='utf-8')
-    forbidden={'cookies.sqlite','places.sqlite','key4.db','logins.db','logins.json','sessionstore.jsonlz4'}
-    for file in bundle.rglob('*'):
-        if file.is_file() and (file.name in forbidden or file.suffix.lower()=='.log'):
-            remove_generated(file,bundle)
-    if list((bundle/'domooc_free/Profile/storage/default').glob('http*')): raise ValueError('Website storage included')
-    if json.loads((uni/'config.json').read_text(encoding='utf-8'))['api_key']: raise ValueError('Unipus key not empty')
-    for key in ('phone_number','password','API'):
-        if json.loads(account.read_text(encoding='utf-8'))[key]: raise ValueError('Xuexitong credential not empty')
-    for filename in ('Autovisor-3.18.4-windows-amd64/Autovisor.exe','UnipusAI-v3.6-windows-x86-64/UnipusAI.exe','domooc_free/App/Firefox64/firefox.exe','xuexitong_shuake26.10/exe)/start.exe','xuexitong_shuake26.10/exe)/task/main.exe'):
-        if not (bundle/filename).is_file(): raise ValueError('Missing entry: '+filename)
-    name='Course-Boost-Script-Pack-'+VERSION+'-windows-x64-full.zip'
-    archive=output/name
-    with zipfile.ZipFile(archive,'x',zipfile.ZIP_DEFLATED,compresslevel=6) as target:
-        for file in sorted(bundle.rglob('*')):
-            if file.is_file(): target.write(file,file.relative_to(bundle).as_posix())
-    checksum=output/'SHA256SUMS-full.txt'
-    checksum.write_text(digest(archive)+'  '+name+'\n',encoding='ascii')
-    print(json.dumps({'zip':str(archive),'bytes':archive.stat().st_size,'sha256':digest(archive),'files':len([p for p in bundle.rglob('*') if p.is_file()])}),flush=True)
+    verify_and_pack(bundle,output)
 
 if __name__=='__main__': main()

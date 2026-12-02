@@ -40,7 +40,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Core tests failed' }
           & ./launcher/build/TimeSaver.Tests.exe --ui-selftest
           if ($LASTEXITCODE -ne 0) { throw 'UI tests failed' }
-          python packaging/build_full_pack.py dist
+          python packaging/build_full_pack.py dist --from-clean-base
           if ($LASTEXITCODE -ne 0) { throw 'Clean bundle verification failed' }
           New-Item -ItemType Directory -Path dist/launcher-stage/launcher/assets/icon-v1 -Force | Out-Null
           Copy-Item TimeSaver.exe, README.md dist/launcher-stage/
