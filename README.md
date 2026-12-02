@@ -43,11 +43,11 @@
 
 ## 下载与快速开始
 
-前往 [Releases](https://github.com/Takiyu0928/Course-Boost-Script-Pack/releases) 获取最新 **v0.2.0** 发行包：
+前往 [Releases](https://github.com/Takiyu0928/Course-Boost-Script-Pack/releases) 获取最新 **v0.2.1** 发行包：
 
-1. **首次使用（推荐）**：下载 `Course-Boost-Script-Pack-v0.2.0-windows-x64-full.zip`，解压后直接双击根目录 `TimeSaver.exe`。
+1. **首次使用（推荐）**：下载 `Course-Boost-Script-Pack-v0.2.1-windows-x64-full.zip`，解压后直接双击根目录 `TimeSaver.exe`。
    - 完整包已内置最新启动器、四个工具的干净初始配置、U 校园使用说明、增量补抓脚本，以及各上游项目的许可证与源码归档。
-2. **老用户升级启动器**：已有完整整合包的用户只需下载 `TimeSaver-v0.2.0-launcher-update.zip`，先从系统托盘退出旧版启动器，再解压到原整合包根目录覆盖即可（不会覆盖你的账号与工具配置）。
+2. **老用户升级启动器**：已有完整整合包的用户只需下载 `TimeSaver-v0.2.1-launcher-update.zip`，先从系统托盘退出旧版启动器，再解压到原整合包根目录覆盖即可（不会覆盖你的账号与工具配置）。
 3. **仅用启动器**：若你已自行从原仓库下载了对应工具，将各工具文件夹放在 `TimeSaver.exe` 同级目录（或点击启动器内的「探测启动路径」指定目录）：
 
 ```text
@@ -76,7 +76,7 @@ time-saver/
 .\launcher\test.cmd
 ```
 
-当前版本已通过 **398 项自动化测试**（核心与安全逻辑 **317 项** + 离屏界面与草稿回归 **81 项**），覆盖参数安全转义、路径解析与探测、进程归属与进程树停止、INI/JSON 无损读写、多账号预设、深浅主题持久化、UnipusAI 统一保存、domooc 锁清理、备份恢复、端口身份识别与日志脱敏。
+当前版本已通过 **407 项自动化测试**（核心与安全逻辑 **326 项** + 离屏界面与草稿回归 **81 项**），覆盖参数安全转义、路径解析与探测、进程归属与进程树停止、INI/JSON 无损读写、多账号预设、深浅主题持久化、UnipusAI 统一保存、学习通配置自动修复、domooc 锁清理、备份恢复、端口身份识别与日志脱敏。
 
 > 若重新构建时 `TimeSaver.exe` 正在运行，请先从系统托盘退出。
 

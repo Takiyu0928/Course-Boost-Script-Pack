@@ -259,6 +259,13 @@ namespace TimeSaver.App
                 _context.Log.Info("domooc 本地答题服务: " + serviceNote);
             }
 
+            // xuexitong: repair broken empty cour/file_name arrays before start.exe reads account_info.json
+            if (string.Equals(tool.Id, "xuexitong", StringComparison.OrdinalIgnoreCase))
+            {
+                if (XuexitongAccountSettings.EnsureRunnableConfig(_context.ConfigPath(tool), directory))
+                    _context.Log.Info("已自动修复学习通 account_info.json 中缺失的 cour / file_name 默认项");
+            }
+
             // any non-domooc tool: one process, no extra machinery
             LaunchResult launched = _context.Supervisor.Start(
                 tool.Id,

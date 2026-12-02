@@ -21,8 +21,10 @@ def verify_full(path):
         for key in ('username','password','api_key','cookie','authorization','refresh_token','open_id','course_id','class_id','curricula_id','x_annotator_auth_token'):
             assert not uni.get(key), 'Unipus field not empty: ' + key
         xue = json.loads(archive.read('xuexitong_shuake26.10/exe)/task/tool/account_info.json').decode('utf-8-sig'))
-        for key in ('phone_number','password','API','cour','file_name'):
+        for key in ('phone_number','password','API'):
             assert not xue.get(key), 'Xuexitong field not empty: ' + key
+        assert xue.get('cour') == [''], 'Xuexitong cour must be [""] to avoid start.exe IndexError'
+        assert xue.get('file_name') == ['task/main.exe'], 'Xuexitong file_name must point to task/main.exe'
         forbidden = {'cookies.sqlite','places.sqlite','key4.db','logins.db','logins.json','sessionstore.jsonlz4'}
         assert not any(n.rsplit('/',1)[-1] in forbidden for n in names), 'Browser personal state included'
         assert not any(n.startswith('domooc_free/Profile/storage/default/http') for n in names), 'Website storage included'
@@ -45,5 +47,5 @@ def verify_update(path):
 
 if __name__ == '__main__':
     output = Path(sys.argv[1])
-    verify_full(output/'Course-Boost-Script-Pack-v0.2.0-windows-x64-full.zip')
-    verify_update(output/'TimeSaver-v0.2.0-launcher-update.zip')
+    verify_full(output/'Course-Boost-Script-Pack-v0.2.1-windows-x64-full.zip')
+    verify_update(output/'TimeSaver-v0.2.1-launcher-update.zip')

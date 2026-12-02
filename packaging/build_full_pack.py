@@ -15,7 +15,7 @@ import urllib.request
 import zipfile
 
 REPO=Path(__file__).resolve().parents[1]
-VERSION='v0.2.0'
+VERSION='v0.2.1'
 CLEAN_BASE=(
  'https://github.com/Takiyu0928/Course-Boost-Script-Pack/releases/download/v0.1.2/Course-Boost-Script-Pack-v0.1.2-windows-x64-full.zip',
  '32e2a26cd7d6180bb837aa259ae1b26a15beb0154705819d4658530e28bd910c',
@@ -63,6 +63,21 @@ def remove_generated(path,bundle):
     if path.is_dir(): shutil.rmtree(path)
     elif path.exists(): path.unlink()
 
+def sanitize_xuexitong_account(bundle):
+    xue=bundle/'xuexitong_shuake26.10'
+    account=next(xue.rglob('account_info.json'))
+    exe_dir=account.parents[2]
+    main_cmd='main.exe' if (exe_dir/'main.exe').is_file() else 'task/main.exe'
+    settings=json.loads(account.read_text(encoding='utf-8-sig'))
+    for key in ('phone_number','password','API','driver_path'): settings[key]=''
+    settings['cour']=['']
+    settings['file_name']=[main_cmd]
+    settings['timer_active']=0
+    settings['timer_start']=settings.get('timer_start') or '04:00:00'
+    settings['timer_end']=settings.get('timer_end') or '03:00:00'
+    account.write_text(json.dumps(settings,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+    return account
+
 def verify_and_pack(bundle,output):
     forbidden={'cookies.sqlite','places.sqlite','key4.db','logins.db','logins.json','sessionstore.jsonlz4'}
     for file in bundle.rglob('*'):
@@ -72,8 +87,11 @@ def verify_and_pack(bundle,output):
     uni=bundle/'UnipusAI-v3.6-windows-x86-64'
     if json.loads((uni/'config.json').read_text(encoding='utf-8'))['api_key']: raise ValueError('Unipus key not empty')
     account=next((bundle/'xuexitong_shuake26.10').rglob('account_info.json'))
+    xue_data=json.loads(account.read_text(encoding='utf-8'))
     for key in ('phone_number','password','API'):
-        if json.loads(account.read_text(encoding='utf-8'))[key]: raise ValueError('Xuexitong credential not empty')
+        if xue_data[key]: raise ValueError('Xuexitong credential not empty')
+    if xue_data.get('cour')!=['']: raise ValueError('Xuexitong cour must be [""] to avoid start.exe IndexError')
+    if not xue_data.get('file_name'): raise ValueError('Xuexitong file_name must not be empty')
     for filename in ('Autovisor-3.18.4-windows-amd64/Autovisor.exe','UnipusAI-v3.6-windows-x86-64/UnipusAI.exe','domooc_free/App/Firefox64/firefox.exe','xuexitong_shuake26.10/exe)/start.exe','xuexitong_shuake26.10/exe)/task/main.exe'):
         if not (bundle/filename).is_file(): raise ValueError('Missing entry: '+filename)
     name='Course-Boost-Script-Pack-'+VERSION+'-windows-x64-full.zip'
@@ -91,6 +109,7 @@ def build_from_clean_base(output,work,bundle,downloads):
     print('Downloading pinned clean base bundle',flush=True)
     actual=download(base_url,base_zip,base_sha)
     unzip(base_zip,bundle)
+    sanitize_xuexitong_account(bundle)
     shutil.copy2(REPO/'TimeSaver.exe',bundle/'TimeSaver.exe')
     shutil.copy2(REPO/'README.md',bundle/'README.md')
     if (bundle/'docs').exists(): remove_generated(bundle/'docs',bundle)
@@ -158,12 +177,7 @@ def main():
         shutil.copy2(REPO/'docs/unipus'/name,uni/name)
     xue=bundle/'xuexitong_shuake26.10'
     unzip(downloads/'xuexitong.zip',xue)
-    account=next(xue.rglob('account_info.json'))
-    settings=json.loads(account.read_text(encoding='utf-8-sig'))
-    for key in ('phone_number','password','API','driver_path','timer_start','timer_end'): settings[key]=''
-    for key in ('cour','file_name'): settings[key]=[]
-    settings['timer_active']=0
-    account.write_text(json.dumps(settings,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+    account=sanitize_xuexitong_account(bundle)
     for filename in ('course_name.json','course_process.json','face_url.json'):
         path=account.parent/filename
         if path.exists():

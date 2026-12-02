@@ -39,10 +39,30 @@ namespace TimeSaver.Tests
             runner.Equal("保留学习通 API", "test-api", Read(path).Get("API").Text);
             runner.Equal("保留学习通浏览器设置", "edge", Read(path).Get("browser").Text);
             runner.True("保留学习通未知字段", Read(path).Get("unknown") != null);
-            runner.EqualInt("换账号清除旧课程选择", 0, Read(path).Get("cour").Items.Count);
-            runner.EqualInt("换账号清除旧文件选择", 0, Read(path).Get("file_name").Items.Count);
+            runner.EqualInt("换账号将旧课程重置为单元素空串（防 start.exe IndexError）", 1, Read(path).Get("cour").Items.Count);
+            runner.Equal("换账号后 cour[0] 为空串", "", Read(path).Get("cour").Items[0].Text);
+            runner.EqualInt("换账号保留 file_name 启动命令", 1, Read(path).Get("file_name").Items.Count);
+            runner.Equal("file_name 原值未被清空", "old-file", Read(path).Get("file_name").Items[0].Text);
             XuexitongAccountSettings.Load(path).Save(backups, "new-user", SecretChange.Clear, "");
             runner.True("允许显式清除学习通密码", !XuexitongAccountSettings.Load(path).PasswordConfigured);
+
+            // Auto-repair broken empty cour / file_name arrays from older bundles
+            string brokenDir = Temp.NewDirectory("xue-broken");
+            string brokenToolDir = Path.Combine(brokenDir, "exe)");
+            string brokenToolSub = Path.Combine(brokenToolDir, @"task\tool");
+            Directory.CreateDirectory(brokenToolSub);
+            File.WriteAllText(Path.Combine(brokenToolDir, @"task\main.exe"), "stub", new UTF8Encoding(false));
+            string brokenPath = Path.Combine(brokenToolSub, "account_info.json");
+            File.WriteAllText(brokenPath, "{\"phone_number\":\"\",\"password\":\"\",\"cour\":[],\"file_name\":[],\"browser\":\"edge\"}", new UTF8Encoding(false));
+
+            runner.True("检测到空 cour/file_name 并执行修复", XuexitongAccountSettings.EnsureRunnableConfig(brokenPath, brokenToolDir));
+            JsonValue fixedRoot = Read(brokenPath);
+            runner.EqualInt("修复后 cour 含 1 个空串元素", 1, fixedRoot.Get("cour").Items.Count);
+            runner.Equal("修复后 cour[0] 为空串", "", fixedRoot.Get("cour").Items[0].Text);
+            runner.EqualInt("修复后 file_name 含启动路径", 1, fixedRoot.Get("file_name").Items.Count);
+            runner.Equal("修复后 file_name[0] 指向 task/main.exe", "task/main.exe", fixedRoot.Get("file_name").Items[0].Text);
+            runner.Equal("修复保留其他字段", "edge", fixedRoot.Get("browser").Text);
+            runner.True("已正常文件无需重复写盘", !XuexitongAccountSettings.EnsureRunnableConfig(brokenPath, brokenToolDir));
         }
 
         public static void Ui(Runner runner)
