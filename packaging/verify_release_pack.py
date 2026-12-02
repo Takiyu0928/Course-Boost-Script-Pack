@@ -16,7 +16,7 @@ def verify_full(path):
             'domooc_free/App/Firefox64/firefox.exe', 'xuexitong_shuake26.10/exe)/task/main.exe',
         }
         assert required <= names, required - names
-        assert not any('/backups/' in n or n.endswith(('tool-paths.json', 'state.json', '.log')) for n in names), 'Runtime state included'
+        assert not any('/backups/' in n or n.endswith(('tool-paths.json', 'state.json', 'account-profiles.json', '.log')) for n in names), 'Runtime state included'
         uni = json.loads(archive.read('UnipusAI-v3.6-windows-x86-64/config.json').decode('utf-8-sig'))
         for key in ('username','password','api_key','cookie','authorization','refresh_token','open_id','course_id','class_id','curricula_id','x_annotator_auth_token'):
             assert not uni.get(key), 'Unipus field not empty: ' + key
@@ -31,7 +31,7 @@ def verify_full(path):
 
 def check_exe(exe):
     assert exe[:2] == b'MZ'
-    for label in ('账号配置','探测启动路径','https://github.com/Takiyu0928/Course-Boost-Script-Pack'):
+    for label in ('探测启动路径', '切换浅色主题', '切换深色主题', '保存配置', 'https://github.com/Takiyu0928/Course-Boost-Script-Pack'):
         assert label.encode('utf-16le') in exe, 'Missing EXE feature: ' + label
 
 def verify_update(path):
@@ -45,5 +45,5 @@ def verify_update(path):
 
 if __name__ == '__main__':
     output = Path(sys.argv[1])
-    verify_full(output/'Course-Boost-Script-Pack-v0.1.2-windows-x64-full.zip')
-    verify_update(output/'TimeSaver-v0.1.2-launcher-update.zip')
+    verify_full(output/'Course-Boost-Script-Pack-v0.2.0-windows-x64-full.zip')
+    verify_update(output/'TimeSaver-v0.2.0-launcher-update.zip')

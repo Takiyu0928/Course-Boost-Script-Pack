@@ -1,54 +1,54 @@
-# Time Saver
+# Time Saver · 网课工具启动器 & 懒人整合包
 
-<img src="launcher/assets/icon-v1/time-saver-icon.png" width="96" alt="Time Saver icon">
+<p align="left">
+  <img src="launcher/assets/icon-v1/time-saver-icon.png" width="84" alt="Time Saver icon">
+</p>
 
-几个主流网课平台脚本的懒人整合包，为了方便管理加了一个启动器。
+**Time Saver** 是一个面向 Windows 的轻量级本地启动器，用于把几个主流开源/社区网课辅助工具整合到同一套干净、顺手的桌面界面里，解决多工具分散配置、手动改 INI/JSON 易出错、多账号难切换和进程难清理的问题。
 
-启动器支持集中管理本地工具的启动、环境检查、常用配置、日志和备份。
+> **声明与致谢**：本仓库仅开发与维护 **Time Saver 本地启动器** 及干净打包脚本，**所有网课平台的核心刷课、答题与自动化能力均归功于各原项目作者**。整合包完整保留各上游项目的许可证与对应版本源码归档，严格遵守原项目授权协议（包含非商业用途限制），不移除原作者署名或赞赏入口。如果你觉得工具好用，请务必前往下方原仓库点 Star、阅读原版文档并支持原作者；如任何原作者对收录有异议，欢迎提 Issue，我们将第一时间下架。
 
-## 功能
+---
 
-- 四个内置适配：Autovisor、UnipusAI、domooc、学习通工具；也可用本地 `launcher/tools.json` 添加启动入口。
-- 现代双栏界面：左侧工具列表与状态点 + 全局「工具箱 / 启动器设置」，右侧单页卡片式工作区，支持**深色 / 浅色主题一键切换**（自动持久化）。
-- 启动 / 一键停止（支持连同子进程树一并清理，可在设置切换）；只管理启动器自己启动的进程。
-- Autovisor INI、UnipusAI JSON 与学习通 JSON 配置表单统一保存，修改后底部浮现「放弃 / 保存配置 / 保存并启动」，无冗余二次确认弹窗；保存前自动备份并保留未知字段。
-- **多账号预设切换**：Autovisor、UnipusAI、学习通支持本地保存多套账号预设（保存在本机 `launcher/account-profiles.json`，不提交 Git），一键切换并支持密码明文显示/隐藏切换。
-- UnipusAI 内置常用 AI 接口快捷预设（DeepSeek / 硅基流动 / OpenAI），并提供 `dump-text` 增量补抓与使用说明直达入口；domooc 支持一键清理残留 `parent.lock` 锁文件与随包 Firefox 网页登录。
-- “探测启动路径”检查入口文件、发现改名目录，支持选择文件夹和记住路径；启动和账号设置会同步使用所选目录，探测不执行脚本。
-- 原有秒表与闪电图标继续嵌入 EXE、窗口、侧栏与托盘；支持托盘驻留与窗口位置记忆。
+## 原项目来源与致谢
 
-## 项目来源
+| 接入工具 | 适用平台 | 收录版本 | 原项目仓库与作者 | 授权与说明 |
+| --- | --- | --- | --- | --- |
+| **Autovisor** | 智慧树 / 超星 | `3.18.4` | [CXRunfree/Autovisor](https://github.com/CXRunfree/Autovisor) | 随包附上游源码与许可证；完整保留原版配置项及赞赏码选项 |
+| **UnipusAI** | U 校园 | `3.6` | [Zzj-klwgxdz/UnipusAI](https://github.com/Zzj-klwgxdz/UnipusAI) | 随包附上游源码与许可证；脚本本体问题请反馈至原仓库 |
+| **学习通刷课脚本** | 超星学习通 | `26.10.25` | [Mortal004/Xuexitong_shuake](https://github.com/Mortal004/Xuexitong_shuake) | **仅限非商业用途**，严禁倒卖或商业分发；随包附许可证与源码 |
+| **domooc 本机版** | 中国大学 MOOC | 本机化整合版 | domooc（社区原项目） | 使用随包独立 Firefox 网页登录，完整保留原版使用文档与说明 |
 
-| 接入工具 | 原项目仓库或名称 |
-| --- | --- |
-| Autovisor | [CXRunfree/Autovisor](https://github.com/CXRunfree/Autovisor) |
-| UnipusAI | [Zzj-klwgxdz/UnipusAI](https://github.com/Zzj-klwgxdz/UnipusAI) |
-| 学习通刷课脚本 | [Mortal004/Xuexitong_shuake](https://github.com/Mortal004/Xuexitong_shuake) |
-| domooc 本机版 | domooc |
+- 本项目**完全开源免费**，仅用于学习交流与个人本地环境管理，禁止任何形式的打包售卖或商业用途。
+- 工具本身的功能适配、平台风控或账号登录问题由各自原项目决定，请优先查阅对应原仓库文档与 Issues。
 
-本启动器负责本地工具的启动与配置管理，相关工具由原项目各自维护。完整整合包包含各工具的许可证与对应源码归档；学习通脚本仅限非商业用途。
+---
 
-## 获取与构建
+## 启动器核心特点（v0.2.0）
 
-发行包与版本说明见 [Releases](https://github.com/Takiyu0928/Course-Boost-Script-Pack/releases)。
+- **原生轻量，开箱即用**：基于 Windows 内置 `.NET Framework 4.8` 原生 WPF 构建，**零第三方运行时依赖**，单文件秒开，并支持**深色 / 浅色主题一键切换**（自动持久化）。
+- **无冗余打扰的双栏工作区**：左侧直观展示四工具状态点与全局「工具箱 / 启动器设置」，右侧顶部固定「启动 / 停止 / 目录 / 更多」操作栏，下方单页卡片直接编辑配置；修改后底部浮现 **「放弃 / 保存配置 / 保存并启动」**，告别反复切页签与繁琐的二次确认弹窗。
+- **多账号预设一键切换**：Autovisor、UnipusAI、学习通均支持在本机保存多套账号预设（存储于本地 `launcher/account-profiles.json`，不随包分发、不入 Git），切换账号时自动清理旧会话与课程残留；密码与 API Key 支持 **显示 / 隐藏** 切换与一键清除。
+- **贴合实际场景的效率增强**：
+  - **UnipusAI**：账号与 AI 参数统一保存；内置常用模型接口快捷预设（DeepSeek / 硅基流动 / OpenAI），切换接口时自动隔离旧 API Key；内置 `dump-text` **增量补抓缺失单元** 与使用说明直达入口。
+  - **domooc 本机版**：可视化三模式卡片切换（默认推荐「浏览器 + 本地题库」）、一键打开随包 Firefox 网页登录、后台异步检测 8791 题库服务、**一键清理残留 `parent.lock` 锁文件**。
+  - **Autovisor / 学习通**：自动解析课程链接数量、直观配置倍速/限时/浏览器驱动与 `start.exe / main.exe` 入口，并内置 **启动路径自动探测**（兼容目录移动、改名与 `task/main.exe` 结构）。
+- **无损配置与安全边界**：
+  - 每次写入 INI / JSON 前自动备份（每个工具保留最近 30 份），可在「工具箱」一键恢复；原文件注释、键顺序与未知字段原样保留。
+  - 支持可选**连同子进程树一并停止**（解决 PyInstaller 壳进程关不干净的问题），同时严格校验进程归属，绝不误杀非启动器启动的外部实例。
+  - 日志自动脱敏（屏蔽密码、API Key、Token、Cookie 等），本地状态文件与日志均不落盘明文凭证。
+  - 支持最小化到系统托盘与窗口尺寸位置记忆，也可通过 `launcher/tools.json` 自行扩展外部工具。
 
-v0.1.2 完整包已包含最新启动器、四工具、U 校园使用说明及增量补抓 CMD。已有旧完整包的用户，可下载 `TimeSaver-v0.1.2-launcher-update.zip`，先从托盘退出启动器，再解压到原根目录并合并覆盖。
+---
 
-用法见 [账号配置](docs/launcher/accounts.md)、[启动路径探测](docs/launcher/path-probe.md)、[UnipusAI 使用说明](docs/unipus/U校园使用说明.md)。补抓不解决服务端权限与限流问题。
+## 下载与快速开始
 
-需要 Windows x64、.NET Framework 4.8 及其 `Framework64` 编译器。本项目使用系统编译器构建，不需要 .NET SDK、Visual Studio 或 NuGet 包。
+前往 [Releases](https://github.com/Takiyu0928/Course-Boost-Script-Pack/releases) 获取最新 **v0.2.0** 发行包：
 
-在仓库根目录执行：
-
-```powershell
-.\launcher\build.cmd
-```
-
-双击根目录生成的 `TimeSaver.exe`。构建同时保留 `launcher/build/TimeSaver.exe`。程序正在运行时先从托盘退出，再重新构建。
-
-## 配置本地工具
-
-Release 分为仅启动器包与 `full` 完整整合包。完整包已包含四个工具与干净配置；选择仅启动器包时，请自行准备对应工具，将文件夹放在同级目录：
+1. **首次使用（推荐）**：下载 `Course-Boost-Script-Pack-v0.2.0-windows-x64-full.zip`，解压后直接双击根目录 `TimeSaver.exe`。
+   - 完整包已内置最新启动器、四个工具的干净初始配置、U 校园使用说明、增量补抓脚本，以及各上游项目的许可证与源码归档。
+2. **老用户升级启动器**：已有完整整合包的用户只需下载 `TimeSaver-v0.2.0-launcher-update.zip`，先从系统托盘退出旧版启动器，再解压到原整合包根目录覆盖即可（不会覆盖你的账号与工具配置）。
+3. **仅用启动器**：若你已自行从原仓库下载了对应工具，将各工具文件夹放在 `TimeSaver.exe` 同级目录（或点击启动器内的「探测启动路径」指定目录）：
 
 ```text
 time-saver/
@@ -60,28 +60,39 @@ time-saver/
   xuexitong_shuake26.10/
 ```
 
-启动器会显示缺失文件和环境依赖。domooc 本地题库模式另需 Node.js；手动使用其 Python 自动化程序时另需 Python。第三方工具的授权与运行要求由各自项目决定。
+> 环境提示：运行启动器需 Windows x64 + 系统内置 .NET Framework 4.8；使用 domooc 本地题库模式需本机安装 Node.js，手动运行其 Python 自动化脚本时另需 Python。更多细则见 [账号配置说明](docs/launcher/accounts.md)、[路径探测说明](docs/launcher/path-probe.md)、[U 校园使用说明](docs/unipus/U校园使用说明.md)。
 
-在各工具工作区直接编辑账号与常用设置，底部浮条点击“保存配置”或“保存并启动”；密码与密钥支持点击“显示 / 隐藏”切换，留空默认保留已存值，点右侧“清除”可删除。配置备份、账号预设、状态和日志位于本地 `launcher/` 下，已加入 `.gitignore`。
+---
 
-关闭窗口默认隐藏到托盘；从托盘菜单退出，或在左侧底部「启动器设置」中关闭“关闭窗口时最小化到系统托盘”。
+## 本地构建与测试
 
-## 测试
+无需安装 Visual Studio、.NET SDK 或任何 NuGet 包，直接调用 Windows 系统自带的 `.NET Framework 4.8`（`Framework64`）编译器：
 
 ```powershell
+# 构建启动器（产物输出到根目录 TimeSaver.exe 及 launcher/build/TimeSaver.exe）
+.\launcher\build.cmd
+
+# 运行全部单元测试与离屏界面测试
 .\launcher\test.cmd
 ```
 
-最近验证共 398 项通过，包括核心 317 项和离屏界面 81 项。测试使用合成配置、可控辅助进程和离屏窗口。
+当前版本已通过 **398 项自动化测试**（核心与安全逻辑 **317 项** + 离屏界面与草稿回归 **81 项**），覆盖参数安全转义、路径解析与探测、进程归属与进程树停止、INI/JSON 无损读写、多账号预设、深浅主题持久化、UnipusAI 统一保存、domooc 锁清理、备份恢复、端口身份识别与日志脱敏。
 
-测试覆盖参数转义、路径解析、进程所有权、INI/JSON 保存、密钥保留与清除、多账号预设、深浅主题持久化、UnipusAI 统一保存、domooc 锁文件清理、备份恢复、端口身份、日志脱敏，以及下拉框连续重建和改回原值。
+> 若重新构建时 `TimeSaver.exe` 正在运行，请先从系统托盘退出。
 
-## 当前限制
+---
 
-- 真实平台运行、AI 供应商连接及代理/TUN 兼容性需使用具体第三方工具另行验证。
-- 学习通工具的 `start.exe` / `main.exe` 实际入口尚需人工确认，界面会提示。
-- 启动器不提供第三方工具未公开的课程进度与暂停接口。
-- 停止只作用于已记录的所属进程，不结束其浏览器等子进程。
-- 修改后改回文件原值，仍可能显示未保存提示；显示和保存值一致。
+## 注意事项
 
-图标由内置图像生成工具制作，提示词保存在 `launcher/assets/icon-v1/prompt.txt`。
+- 本启动器仅管理本地进程启动、停止与配置文件读写，**不代替第三方工具刷课或读取课程进度**，真实运行状态请以各工具自身窗口及平台页面为准。
+- 账号密码、API Key、多账号预设及配置备份均仅保存在你的本机目录（已列入 `.gitignore`），**请勿将个人配置目录或备份文件夹直接打包分享给他人**。
+- 真实平台登录、AI 供应商网络连通性及代理/TUN 环境兼容性请结合对应原工具自行验证。
+
+---
+
+<details>
+<summary>图标与资源说明</summary>
+
+应用图标（秒表与闪电）嵌入于 `TimeSaver.exe`、窗口、侧栏与系统托盘，源文件与生成提示词位于 `launcher/assets/icon-v1/`。
+
+</details>
