@@ -111,6 +111,26 @@ namespace TimeSaver.App
                 AddDomoocChecks(report, directory, mode);
             }
 
+            if (string.Equals(tool.Id, "autovisor", StringComparison.OrdinalIgnoreCase))
+            {
+                string cfgPath = _context.ConfigPath(tool);
+                if (File.Exists(cfgPath))
+                {
+                    try
+                    {
+                        AutovisorSettings av = AutovisorSettings.Load(cfgPath);
+                        int validCount = 0;
+                        for (int i = 0; i < av.CourseUrls.Count; i++)
+                            if (AutovisorSettings.IsValidCourseUrl(av.CourseUrls[i])) validCount++;
+                        if (validCount == 0)
+                            report.Add("课程链接", false, false, "请先填入至少 1 条智慧树课程视频播放页链接（点“打开智慧树”进入课程播放页并复制地址栏，账号密码可留空扫码登录）");
+                        else
+                            report.Add("课程链接", true, false, "已配置 " + validCount + " 条课程链接");
+                    }
+                    catch { }
+                }
+            }
+
             if (string.Equals(tool.Id, "unipus", StringComparison.OrdinalIgnoreCase))
             {
                 string modelCache = Path.Combine(directory, ".model_cache");

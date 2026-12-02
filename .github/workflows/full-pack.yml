@@ -29,9 +29,10 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          gh release view v0.2.1 --repo $env:GITHUB_REPOSITORY --json tagName 2>$null
+          $targetTag = 'v0.2.2'
+          gh release view $targetTag --repo $env:GITHUB_REPOSITORY --json tagName 2>$null
           if ($LASTEXITCODE -eq 0) {
-            Write-Output 'v0.2.1 already exists; leaving it unchanged.'
+            Write-Output "$targetTag already exists; leaving it unchanged."
             exit 0
           }
           powershell -NoProfile -ExecutionPolicy Bypass -File launcher/build.ps1 -Test
@@ -46,31 +47,40 @@ jobs:
           Copy-Item TimeSaver.exe, README.md dist/launcher-stage/
           Copy-Item launcher/assets/icon-v1/TimeSaver.ico, launcher/assets/icon-v1/time-saver-icon.png dist/launcher-stage/launcher/assets/icon-v1/
           Copy-Item docs dist/launcher-stage/docs -Recurse
-          Compress-Archive -Path dist/launcher-stage/* -DestinationPath dist/TimeSaver-v0.2.1-launcher-update.zip
+          Compress-Archive -Path dist/launcher-stage/* -DestinationPath "dist/TimeSaver-$targetTag-launcher-update.zip"
           python packaging/verify_release_pack.py dist
           if ($LASTEXITCODE -ne 0) { throw 'Release contents verification failed' }
-          $hash = (Get-FileHash dist/TimeSaver-v0.2.1-launcher-update.zip -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  TimeSaver-v0.2.1-launcher-update.zip" | Set-Content dist/SHA256SUMS-launcher-update.txt -Encoding ascii
+          $hash = (Get-FileHash "dist/TimeSaver-$targetTag-launcher-update.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  TimeSaver-$targetTag-launcher-update.zip" | Set-Content dist/SHA256SUMS-launcher-update.txt -Encoding ascii
           $notes = @'
-          ## Time Saver v0.2.1 · 修复学习通启动报错（IndexError）
+          ## Time Saver v0.2.2 · 学习通升级 26.11.29 & Autovisor 开箱即用优化
 
-          ### 本次修复
-          - **修复学习通 `start.exe` 启动崩溃（`IndexError: list index out of range`）**：旧版干净包与换号逻辑误将 `account_info.json` 中的 `cour` 置为空数组 `[]`（原版 `start.py` 会直接访问 `cour[0]`）且误清空了用于拉起子进程的 `file_name`。
-          - 现已修复打包配置与账号保存逻辑（默认 `cour: [""]`、`file_name: ["task/main.exe"]`），并在启动器启动学习通前**自动检测并修复旧包中损坏的 `account_info.json`**（老用户直接覆盖更新启动器即可自动修复，无需手动改文件）。
-
-          ### 启动器主要特性（延续 v0.2.0）
-          - 全新现代双栏界面、深浅主题一键切换、底部保存浮条零弹窗保存、多账号预设切换、UnipusAI 统一保存与 AI 接口预设 + `dump-text` 增量补抓、domooc 三模式卡片与一键清理 `parent.lock`、可选进程树清理，并保留原有 `TimeSaver.ico` 图标。
+          ### 本次核心更新
+          - **升级学习通刷课脚本至最新 `xuexitong_shuake26.11.29`**：完整替换旧版 26.10，修复 `start.exe` 启动报错（`IndexError: list index out of range`）；启动器启动学习通前还会自动检测并修复旧配置中的空 `cour` / `file_name` 数组。
+          - **Autovisor（智慧树）开箱即用极简引导**：
+            - 将「课程链接」置顶为唯一必填项（账号密码可留空，启动后在浏览器扫码登录即可）；
+            - 新增 **「打开智慧树 ↗」** 与 **「从剪贴板粘贴」**（自动提取并去重 `https://` 课程链接，智能提醒误填首页链接）；
+            - 未填有效课程链接时在启动前拦截并提示 2 步上手指引，不再直接弹出让人困惑的底层错误日志；粘贴后点顶部「▶ 启动」自动保存并启动。
+          - **现代双栏界面 & 实用增强**：深色 / 浅色主题一键切换、零弹窗底部保存浮条、多账号预设切换、UnipusAI 统一保存与 AI 快捷预设 + `dump-text` 增量补抓、domooc 三模式卡片与一键清理 `parent.lock`、可选进程树清理，并保留原有 `TimeSaver.ico` 图标。
 
           ### 下载说明
-          - **新用户（完整整合包）**：下载 `Course-Boost-Script-Pack-v0.2.1-windows-x64-full.zip`，解压后运行 `TimeSaver.exe`。
-          - **老用户（仅更新启动器）**：下载 `TimeSaver-v0.2.1-launcher-update.zip`，从托盘退出旧启动器后解压到原根目录覆盖，再次点启动学习通即可自动修复旧配置。
+          - **新用户（完整整合包）**：下载 `Course-Boost-Script-Pack-v0.2.2-windows-x64-full.zip`（含 Autovisor 3.18.4、UnipusAI 3.6、学习通脚本 26.11.29、domooc 本机版 Firefox 158.0.1 与最新启动器），解压后双击 `TimeSaver.exe` 即可使用。
+          - **老用户（仅更新启动器）**：下载 `TimeSaver-v0.2.2-launcher-update.zip`，先从系统托盘退出旧启动器，再解压到原整合包根目录覆盖即可（同时兼容旧目录 `xuexitong_shuake26.10` 与新目录 `xuexitong_shuake26.11.29`）。
 
           ### 致谢与授权
           本整合包仅负责本地启动器与干净打包，核心刷课能力均归功于各原项目作者（见 README 致谢列表）。随包附各上游许可证与源码归档；学习通脚本仅限非商业用途，严禁商业售卖。
           '@
           $notesFile = Join-Path $env:RUNNER_TEMP 'full-pack-notes.md'
           $notes | Set-Content -LiteralPath $notesFile -Encoding utf8
-          gh release create v0.2.1 ./dist/Course-Boost-Script-Pack-v0.2.1-windows-x64-full.zip ./dist/SHA256SUMS-full.txt ./dist/TimeSaver-v0.2.1-launcher-update.zip ./dist/SHA256SUMS-launcher-update.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Course Boost Script Pack v0.2.1" --notes-file $notesFile --draft
+          gh release create $targetTag "./dist/Course-Boost-Script-Pack-$targetTag-windows-x64-full.zip" ./dist/SHA256SUMS-full.txt "./dist/TimeSaver-$targetTag-launcher-update.zip" ./dist/SHA256SUMS-launcher-update.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --title "Course Boost Script Pack $targetTag" --notes-file $notesFile --draft
           if ($LASTEXITCODE -ne 0) { throw 'Release publishing failed' }
-          gh release edit v0.2.1 --repo $env:GITHUB_REPOSITORY --draft=false --latest
+          gh release edit $targetTag --repo $env:GITHUB_REPOSITORY --draft=false --latest
           if ($LASTEXITCODE -ne 0) { throw 'Release activation failed' }
+          $existing = gh release list --repo $env:GITHUB_REPOSITORY --json tagName --limit 100 | ConvertFrom-Json
+          foreach ($rel in $existing) {
+            if ($rel.tagName -ne $targetTag) {
+              Write-Output "Deleting old release $($rel.tagName)..."
+              gh release delete $rel.tagName --repo $env:GITHUB_REPOSITORY --yes --cleanup-tag
+              if ($LASTEXITCODE -ne 0) { throw "Failed to delete old release $($rel.tagName)" }
+            }
+          }

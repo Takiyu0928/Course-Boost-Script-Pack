@@ -15,7 +15,8 @@ import urllib.request
 import zipfile
 
 REPO=Path(__file__).resolve().parents[1]
-VERSION='v0.2.1'
+VERSION='v0.2.2'
+XUEXITONG_DIR='xuexitong_shuake26.11.29'
 CLEAN_BASE=(
  'https://github.com/Takiyu0928/Course-Boost-Script-Pack/releases/download/v0.1.2/Course-Boost-Script-Pack-v0.1.2-windows-x64-full.zip',
  '32e2a26cd7d6180bb837aa259ae1b26a15beb0154705819d4658530e28bd910c',
@@ -23,7 +24,7 @@ CLEAN_BASE=(
 ASSETS={
  'autovisor.zip':('https://github.com/CXRunfree/Autovisor/releases/download/3.18.4/Autovisor-3.18.4-windows-amd64.zip','11cea9e9ac1d9f122041cd82c7e6befcc891487396f16e82386f06cf2f8ea32d'),
  'unipus.7z':('https://github.com/Zzj-klwgxdz/UnipusAI/releases/download/3.6/UnipusAI-v3.6-windows-x86-64.7z','8d63bbd34d1c65be7a2bf60bf1c02570ea5d280c90209668dfa37f2494d8ed43'),
- 'xuexitong.zip':('https://github.com/Mortal004/Xuexitong_shuake/releases/download/%E5%AD%A6%E4%B9%A0%E9%80%9A%E5%88%B7%E8%AF%BE%EF%BC%8C%E5%8F%AF%E6%89%A7%E8%A1%8C%E6%96%87%E4%BB%B6/xuexitong_shuake26.10.25','25e55ffdccb502a317a9a689a982736edb6205137f12cbf6f9b4d50841da33d7'),
+ 'xuexitong.zip':('https://github.com/Mortal004/Xuexitong_shuake/releases/download/%E5%AD%A6%E4%B9%A0%E9%80%9A%E5%88%B7%E8%AF%BE%EF%BC%8C%E5%8F%AF%E6%89%A7%E8%A1%8C%E6%96%87%E4%BB%B6/xuexitong_shuake26.11.29.zip','67d2c9c4c814f5d7368890263bd5d5ef416f3df48f3c0c0d70fe97718462bf2e'),
  'firefox.exe':('https://archive.mozilla.org/pub/firefox/releases/158.0.1/win64/zh-CN/Firefox%20Setup%20158.0.1.exe','b6b75a7cc12adf3c22b93d4f2691e2784024bdb083393df5acce89ae84dee0f6'),
 }
 SOURCES={
@@ -64,18 +65,25 @@ def remove_generated(path,bundle):
     elif path.exists(): path.unlink()
 
 def sanitize_xuexitong_account(bundle):
-    xue=bundle/'xuexitong_shuake26.10'
+    xue=bundle/XUEXITONG_DIR
     account=next(xue.rglob('account_info.json'))
     exe_dir=account.parents[2]
     main_cmd='main.exe' if (exe_dir/'main.exe').is_file() else 'task/main.exe'
     settings=json.loads(account.read_text(encoding='utf-8-sig'))
     for key in ('phone_number','password','API','driver_path'): settings[key]=''
+    settings.pop('dt',None)
     settings['cour']=['']
     settings['file_name']=[main_cmd]
     settings['timer_active']=0
     settings['timer_start']=settings.get('timer_start') or '04:00:00'
     settings['timer_end']=settings.get('timer_end') or '03:00:00'
     account.write_text(json.dumps(settings,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
+    for filename in ('course_name.json','course_process.json','face_url.json'):
+        path=account.parent/filename
+        if path.exists():
+            existing=json.loads(path.read_text(encoding='utf-8-sig'))
+            path.write_text('[]\n' if isinstance(existing,list) else '{}\n',encoding='utf-8')
+    for record in list(xue.rglob('record')): remove_generated(record,bundle)
     return account
 
 def verify_and_pack(bundle,output):
@@ -86,13 +94,14 @@ def verify_and_pack(bundle,output):
     if list((bundle/'domooc_free/Profile/storage/default').glob('http*')): raise ValueError('Website storage included')
     uni=bundle/'UnipusAI-v3.6-windows-x86-64'
     if json.loads((uni/'config.json').read_text(encoding='utf-8'))['api_key']: raise ValueError('Unipus key not empty')
-    account=next((bundle/'xuexitong_shuake26.10').rglob('account_info.json'))
+    if (bundle/'xuexitong_shuake26.10').exists(): raise ValueError('Legacy xuexitong_shuake26.10 still present')
+    account=next((bundle/XUEXITONG_DIR).rglob('account_info.json'))
     xue_data=json.loads(account.read_text(encoding='utf-8'))
     for key in ('phone_number','password','API'):
         if xue_data[key]: raise ValueError('Xuexitong credential not empty')
     if xue_data.get('cour')!=['']: raise ValueError('Xuexitong cour must be [""] to avoid start.exe IndexError')
     if not xue_data.get('file_name'): raise ValueError('Xuexitong file_name must not be empty')
-    for filename in ('Autovisor-3.18.4-windows-amd64/Autovisor.exe','UnipusAI-v3.6-windows-x86-64/UnipusAI.exe','domooc_free/App/Firefox64/firefox.exe','xuexitong_shuake26.10/exe)/start.exe','xuexitong_shuake26.10/exe)/task/main.exe'):
+    for filename in ('Autovisor-3.18.4-windows-amd64/Autovisor.exe','UnipusAI-v3.6-windows-x86-64/UnipusAI.exe','domooc_free/App/Firefox64/firefox.exe',XUEXITONG_DIR+'/exe)/start.exe',XUEXITONG_DIR+'/exe)/task/main.exe'):
         if not (bundle/filename).is_file(): raise ValueError('Missing entry: '+filename)
     name='Course-Boost-Script-Pack-'+VERSION+'-windows-x64-full.zip'
     archive=output/name
@@ -109,7 +118,19 @@ def build_from_clean_base(output,work,bundle,downloads):
     print('Downloading pinned clean base bundle',flush=True)
     actual=download(base_url,base_zip,base_sha)
     unzip(base_zip,bundle)
+    # Replace legacy Xuexitong 26.10 with pinned upstream Xuexitong 26.11.29
+    for legacy in ('xuexitong_shuake26.10',XUEXITONG_DIR):
+        if (bundle/legacy).exists(): remove_generated(bundle/legacy,bundle)
+    xue_url,xue_sha=ASSETS['xuexitong.zip']
+    xue_zip=downloads/'xuexitong.zip'
+    print('Downloading pinned xuexitong_shuake26.11.29.zip',flush=True)
+    xue_actual=download(xue_url,xue_zip,xue_sha)
+    unzip(xue_zip,bundle/XUEXITONG_DIR)
     sanitize_xuexitong_account(bundle)
+    # Refresh upstream Xuexitong source archive
+    src_target=bundle/'third-party-sources/Xuexitong-source.zip'
+    if src_target.exists(): remove_generated(src_target,bundle)
+    src_sha=download(SOURCES['Xuexitong-source.zip'],src_target)
     shutil.copy2(REPO/'TimeSaver.exe',bundle/'TimeSaver.exe')
     shutil.copy2(REPO/'README.md',bundle/'README.md')
     if (bundle/'docs').exists(): remove_generated(bundle/'docs',bundle)
@@ -121,6 +142,8 @@ def build_from_clean_base(output,work,bundle,downloads):
     contents_path=bundle/'PACK-CONTENTS.json'
     provenance=json.loads(contents_path.read_text(encoding='utf-8')) if contents_path.is_file() else {}
     provenance['clean_base']={'url':base_url,'sha256':actual}
+    provenance['xuexitong.zip']={'url':xue_url,'sha256':xue_actual}
+    provenance['Xuexitong-source.zip']={'url':SOURCES['Xuexitong-source.zip'],'sha256':src_sha}
     contents_path.write_text(json.dumps(provenance,ensure_ascii=False,indent=2),encoding='utf-8')
     verify_and_pack(bundle,output)
 
@@ -175,7 +198,7 @@ def main():
     for name in ('config.json','config.example.json'): (uni/name).write_text(json.dumps(settings,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     for name in ('Import-Missing-Units.cmd','U校园使用说明.md'):
         shutil.copy2(REPO/'docs/unipus'/name,uni/name)
-    xue=bundle/'xuexitong_shuake26.10'
+    xue=bundle/XUEXITONG_DIR
     unzip(downloads/'xuexitong.zip',xue)
     account=sanitize_xuexitong_account(bundle)
     for filename in ('course_name.json','course_process.json','face_url.json'):

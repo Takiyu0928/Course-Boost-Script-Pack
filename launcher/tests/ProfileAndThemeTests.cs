@@ -18,6 +18,7 @@ namespace TimeSaver.Tests
             ThemeAndPreferencePersistence(runner);
             UnipusUnifiedSave(runner);
             DomoocLockCleanup(runner);
+            AutovisorQuickStartAndXuexitong2611(runner);
         }
 
         private static void AccountProfiles(Runner runner)
@@ -149,6 +150,43 @@ namespace TimeSaver.Tests
             runner.True("parent.lock 已删除", !File.Exists(lock1));
             runner.True("lock 已删除", !File.Exists(lock2));
             runner.True("清理后不再检测到锁文件", !context.Runner.HasDomoocLockFiles(domooc));
+        }
+
+        private static void AutovisorQuickStartAndXuexitong2611(Runner runner)
+        {
+            runner.Section("Autovisor 开箱即用预检与学习通 26.11.29 目录适配");
+
+            List<string> extracted = AutovisorSettings.ExtractCourseUrls(
+                "我的课程：https://studyvideoh5.zhihuishu.com/stuStudy?recruitAndCourseId=123\r\n" +
+                "重复：https://studyvideoh5.zhihuishu.com/stuStudy?recruitAndCourseId=123\r\n" +
+                "第二门 https://fusioncourseh5.zhihuishu.com/study?id=456");
+            runner.EqualInt("自动提取并去重 2 条课程链接", 2, extracted.Count);
+            runner.True("识别合法播放页链接", AutovisorSettings.IsValidCourseUrl(extracted[0]));
+            runner.True("识别智慧树首页链接提示", AutovisorSettings.IsZhihuishuHomepageOnly("https://www.zhihuishu.com/"));
+            runner.True("课程播放页不被误判为首页", !AutovisorSettings.IsZhihuishuHomepageOnly(extracted[0]));
+
+            string root = Temp.NewDirectory("av-preflight");
+            string avDir = Path.Combine(root, "Autovisor-3.18.4-windows-amd64");
+            Directory.CreateDirectory(avDir);
+            File.WriteAllText(Path.Combine(avDir, "Autovisor.exe"), "stub", new UTF8Encoding(false));
+            string ini = Path.Combine(avDir, "config.ini");
+            File.WriteAllText(ini, "[user-account]\r\nusername=\r\npassword=\r\n[course-url]\r\nURL1=\r\n", new UTF8Encoding(false));
+
+            LauncherContext ctx = LauncherContext.Create(PathResolver.ForRoot(root));
+            ToolDefinition av = ctx.Catalog.Find("autovisor");
+            PreflightReport emptyReport = ctx.Runner.Preflight(av, av.Modes[0]);
+            runner.True("未填课程链接时预检阻断启动", emptyReport.Blocked);
+
+            File.WriteAllText(ini, "[user-account]\r\nusername=\r\npassword=\r\n[course-url]\r\nURL1=https://studyvideoh5.zhihuishu.com/stuStudy?id=1\r\n", new UTF8Encoding(false));
+            PreflightReport readyReport = ctx.Runner.Preflight(av, av.Modes[0]);
+            runner.True("填入课程链接后预检放行", !readyReport.Blocked);
+
+            string xueRoot = Temp.NewDirectory("xue-2611");
+            string xue2611 = Path.Combine(xueRoot, @"xuexitong_shuake26.11.29\exe)\task");
+            Directory.CreateDirectory(xue2611);
+            File.WriteAllText(Path.Combine(xue2611, "main.exe"), "stub", new UTF8Encoding(false));
+            ToolDefinition xueDef = ToolCatalog.CreateDefault(PathResolver.ForRoot(xueRoot)).Find("xuexitong");
+            runner.Equal("默认识别 xuexitong_shuake26.11.29 目录", @"xuexitong_shuake26.11.29\exe)", xueDef.Directory);
         }
     }
 }

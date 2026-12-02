@@ -840,9 +840,100 @@ namespace TimeSaver.Ui
             CheckBox donate = Theme.ToggleSwitch("显示赞赏码", false);
             BindCheck(donate, draft, "donate", settings.ShowDonateCode);
 
-            // Card 1: Account & Courses
+            // Card 1: Course URLs FIRST (only mandatory step for Autovisor; account is optional)
+            StackPanel cardUrls = new StackPanel();
+            StackPanel urlTools = new StackPanel { Orientation = Orientation.Horizontal };
+            Button openZhsBtn = Theme.Button("打开智慧树 ↗", ButtonVariant.Secondary, true);
+            openZhsBtn.Name = "AutovisorOpenZhsButton";
+            openZhsBtn.Margin = new Thickness(0, 0, 6, 0);
+            openZhsBtn.ToolTip = "在浏览器打开智慧树官网，进入课程视频播放页后复制地址栏链接";
+            openZhsBtn.Click += delegate { OpenUrl("https://www.zhihuishu.com/", "打开智慧树"); };
+
+            Button pasteUrlBtn = Theme.Button("从剪贴板粘贴", ButtonVariant.Primary, true);
+            pasteUrlBtn.Name = "AutovisorPasteUrlButton";
+            pasteUrlBtn.ToolTip = "自动提取剪贴板中的课程链接并填入下方";
+            pasteUrlBtn.Click += delegate
+            {
+                string clip = string.Empty;
+                try { if (Clipboard.ContainsText()) clip = Clipboard.GetText(); }
+                catch { clip = string.Empty; }
+                List<string> extracted = AutovisorSettings.ExtractCourseUrls(clip);
+                if (extracted.Count == 0)
+                {
+                    ShowToast("剪贴板未检测到 https:// 链接，请先在智慧树打开课程视频播放页并复制地址栏");
+                    return;
+                }
+                List<string> existing = ParseLines(urls.Text);
+                HashSet<string> seen = new HashSet<string>(existing, StringComparer.OrdinalIgnoreCase);
+                int added = 0;
+                for (int i = 0; i < extracted.Count; i++)
+                {
+                    if (seen.Add(extracted[i]))
+                    {
+                        existing.Add(extracted[i]);
+                        added++;
+                    }
+                }
+                if (added > 0)
+                {
+                    urls.Text = string.Join(Environment.NewLine, existing.ToArray());
+                    ShowToast("已填入 " + added + " 条课程链接，点击「▶ 启动」或「保存并启动」即可开刷");
+                }
+                else
+                {
+                    ShowToast("剪贴板中的课程链接已在列表中");
+                }
+            };
+            urlTools.Children.Add(openZhsBtn);
+            urlTools.Children.Add(pasteUrlBtn);
+            cardUrls.Children.Add(CardHeader("课程链接（必填 · 填入 1 条即可开刷）", urlTools));
+
+            TextBlock urlLabel = Theme.MicroText(FormatUrlLabel(urls.Text));
+            urlLabel.Margin = new Thickness(0, 0, 0, 4);
+            cardUrls.Children.Add(urlLabel);
+            cardUrls.Children.Add(urls);
+
+            TextBlock urlGuide = Theme.MicroText(string.Empty);
+            urlGuide.Name = "AutovisorUrlGuide";
+            urlGuide.Margin = new Thickness(0, 6, 0, 0);
+            Action updateUrlGuide = delegate
+            {
+                urlLabel.Text = FormatUrlLabel(urls.Text);
+                List<string> currentLines = ParseLines(urls.Text);
+                int validCount = 0;
+                bool hasHomepage = false;
+                for (int i = 0; i < currentLines.Count; i++)
+                {
+                    if (AutovisorSettings.IsValidCourseUrl(currentLines[i])) validCount++;
+                    if (AutovisorSettings.IsZhihuishuHomepageOnly(currentLines[i])) hasHomepage = true;
+                }
+                if (validCount == 0)
+                {
+                    urlGuide.Text = "2 步开箱即用：① 点「打开智慧树」进入课程视频播放页并复制地址栏 → ② 点「从剪贴板粘贴」后点右上角「▶ 启动」（账号可留空扫码登录）。";
+                    urlGuide.Foreground = Theme.Muted;
+                }
+                else if (hasHomepage)
+                {
+                    urlGuide.Text = "检测到智慧树首页链接，请点进具体课程的视频播放页后再复制地址栏链接。";
+                    urlGuide.Foreground = Theme.WarnInk;
+                }
+                else
+                {
+                    urlGuide.Text = "✓ 已识别 " + validCount + " 条课程链接，直接点击右上角「▶ 启动」即可开始刷课。";
+                    urlGuide.Foreground = Theme.OkInk;
+                }
+            };
+            urls.TextChanged += delegate { updateUrlGuide(); };
+            updateUrlGuide();
+            cardUrls.Children.Add(urlGuide);
+
+            Border cardUrlsBorder = Theme.Card(cardUrls);
+            cardUrlsBorder.Margin = new Thickness(0, 0, 0, 12);
+            body.Children.Add(cardUrlsBorder);
+
+            // Card 2: Account (Optional - blank lets browser QR login)
             StackPanel card1 = new StackPanel();
-            card1.Children.Add(CardHeader("账号与课程", BuildAccountProfileBar(
+            card1.Children.Add(CardHeader("智慧树账号（可选 · 留空则启动后扫码登录）", BuildAccountProfileBar(
                 tool.Id,
                 delegate { return username.Text; },
                 password,
@@ -859,14 +950,8 @@ namespace TimeSaver.Ui
                 })));
 
             card1.Children.Add(TwoColGrid(
-                Theme.Field("账号", username),
-                Theme.Field("密码", password.Container)));
-
-            TextBlock urlLabel = Theme.MicroText(FormatUrlLabel(urls.Text));
-            urlLabel.Margin = new Thickness(0, 0, 0, 4);
-            urls.TextChanged += delegate { urlLabel.Text = FormatUrlLabel(urls.Text); };
-            card1.Children.Add(urlLabel);
-            card1.Children.Add(urls);
+                Theme.Field("账号（可留空）", username),
+                Theme.Field("密码（可留空）", password.Container)));
 
             Border card1Border = Theme.Card(card1);
             card1Border.Margin = new Thickness(0, 0, 0, 12);
@@ -934,10 +1019,12 @@ namespace TimeSaver.Ui
                 {
                     AutovisorSettings latest = AutovisorSettings.Load(configPath);
                     string name = username.Text.Trim();
-                    if (!string.Equals(latest.Username, name, StringComparison.Ordinal) &&
+                    bool clearingToManual = name.Length == 0 && (change == SecretChange.Clear || !latest.PasswordConfigured);
+                    if (!clearingToManual &&
+                        !string.Equals(latest.Username, name, StringComparison.Ordinal) &&
                         (name.Length == 0 || change != SecretChange.Replace))
                     {
-                        Alert("更换账号时请同时填写新账号和密码。", "账号配置");
+                        Alert("更换账号时请同时填写新账号和密码；若要改回扫码登录，请同时清除密码。", "账号配置");
                         return false;
                     }
                     latest.Username = name;
@@ -1705,6 +1792,11 @@ namespace TimeSaver.Ui
             ToolMode mode = CurrentMode;
             if (tool == null || mode == null) return;
 
+            if (HasDirtyDraft(tool.Id) && _saveCurrentAction != null)
+            {
+                if (!_saveCurrentAction()) return;
+            }
+
             LaunchToolAsync(tool, mode);
         }
 
@@ -2048,7 +2140,7 @@ namespace TimeSaver.Ui
         private string ToolSubtitle(ToolDefinition tool)
         {
             string baseSub;
-            if (string.Equals(tool.Id, "autovisor", StringComparison.OrdinalIgnoreCase)) baseSub = "超星 / 智慧树";
+            if (string.Equals(tool.Id, "autovisor", StringComparison.OrdinalIgnoreCase)) baseSub = "智慧树自动刷课";
             else if (string.Equals(tool.Id, "unipus", StringComparison.OrdinalIgnoreCase)) baseSub = "U 校园 · AI 助手";
             else if (string.Equals(tool.Id, "domooc", StringComparison.OrdinalIgnoreCase)) baseSub = "中国大学 MOOC";
             else if (string.Equals(tool.Id, "xuexitong", StringComparison.OrdinalIgnoreCase)) baseSub = "超星学习通";
@@ -2367,11 +2459,16 @@ namespace TimeSaver.Ui
 
         private void OpenRepository()
         {
+            OpenUrl(RepositoryUrl, "项目仓库");
+        }
+
+        private void OpenUrl(string url, string title)
+        {
             try
             {
-                Process.Start(new ProcessStartInfo { FileName = RepositoryUrl, UseShellExecute = true });
+                Process.Start(new ProcessStartInfo { FileName = url, UseShellExecute = true });
             }
-            catch (Exception error) { Alert("打开项目仓库失败：" + error.Message, "项目仓库"); }
+            catch (Exception error) { Alert("打开" + title + "失败：" + error.Message, title); }
         }
 
         private void OpenWith(string exePath, string argument, string title)

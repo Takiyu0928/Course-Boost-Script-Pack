@@ -99,7 +99,7 @@ namespace TimeSaver.Model
             tool.Id = "autovisor";
             tool.Name = "Autovisor 3.18.4";
             tool.Directory = "Autovisor-3.18.4-windows-amd64";
-            tool.Description = "超星/智慧树 自动刷课程序（PyInstaller 打包，读取同目录 config.ini）。";
+            tool.Description = "智慧树自动刷课程序（账号密码可留空扫码登录，填入 1 条课程播放页链接即可开刷）。";
             tool.ConfigKind = ToolConfigKind.Ini;
             tool.ConfigRelativePath = "config.ini";
             tool.RequiredFiles = new string[] { "Autovisor.exe", "config.ini" };
@@ -226,11 +226,15 @@ namespace TimeSaver.Model
         {
             ToolDefinition tool = new ToolDefinition();
             tool.Id = "xuexitong";
-            tool.Name = "学习通刷课 26.10";
-            tool.Directory = @"xuexitong_shuake26.10\exe)";
-            if (!Directory.Exists(Path.Combine(paths.InstallRoot, tool.Directory)) &&
-                Directory.Exists(Path.Combine(paths.InstallRoot, @"学习通\exe)")))
-                tool.Directory = @"学习通\exe)";
+            tool.Name = "学习通刷课 26.11";
+            tool.Directory = @"xuexitong_shuake26.11.29\exe)";
+            if (!Directory.Exists(Path.Combine(paths.InstallRoot, tool.Directory)))
+            {
+                if (Directory.Exists(Path.Combine(paths.InstallRoot, @"xuexitong_shuake26.10\exe)")))
+                    tool.Directory = @"xuexitong_shuake26.10\exe)";
+                else if (Directory.Exists(Path.Combine(paths.InstallRoot, @"学习通\exe)")))
+                    tool.Directory = @"学习通\exe)";
+            }
             tool.Description = "学习通刷课工具（start.exe / main.exe，随附 edgedriver_win64 与用户须知）。";
             tool.ConfigKind = ToolConfigKind.Json;
             tool.ConfigRelativePath = @"task\tool\account_info.json";

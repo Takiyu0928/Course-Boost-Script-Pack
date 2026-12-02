@@ -35,6 +35,7 @@ namespace TimeSaver.Core
             "Autovisor-3.18.4-windows-amd64",
             "UnipusAI-v3.6-windows-x86-64",
             "domooc_free",
+            "xuexitong_shuake26.11.29",
             "xuexitong_shuake26.10"
         };
 

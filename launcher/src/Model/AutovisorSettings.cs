@@ -171,5 +171,45 @@ namespace TimeSaver.Model
             string text = speed.ToString("0.0##", System.Globalization.CultureInfo.InvariantCulture);
             return text;
         }
+
+        private static readonly System.Text.RegularExpressions.Regex CourseUrlRegex =
+            new System.Text.RegularExpressions.Regex(@"https://[-A-Za-z0-9+&@#/%?=~_|!:,.;]+[-A-Za-z0-9+&@#/%=~_|]",
+                System.Text.RegularExpressions.RegexOptions.Compiled);
+
+        /// <summary>Extracts deduplicated https:// URLs from arbitrary pasted text.</summary>
+        public static List<string> ExtractCourseUrls(string rawText)
+        {
+            List<string> results = new List<string>();
+            if (string.IsNullOrEmpty(rawText)) return results;
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            System.Text.RegularExpressions.MatchCollection matches = CourseUrlRegex.Matches(rawText);
+            for (int i = 0; i < matches.Count; i++)
+            {
+                string url = matches[i].Value.Trim();
+                if (url.Length > 0 && seen.Add(url))
+                    results.Add(url);
+            }
+            return results;
+        }
+
+        /// <summary>True when the URL matches Autovisor's https:// rule.</summary>
+        public static bool IsValidCourseUrl(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return false;
+            return CourseUrlRegex.IsMatch(url.Trim());
+        }
+
+        /// <summary>True when a user pasted the Zhihuishu landing/login homepage instead of a course playback page.</summary>
+        public static bool IsZhihuishuHomepageOnly(string url)
+        {
+            if (string.IsNullOrEmpty(url)) return false;
+            Uri uri;
+            if (!Uri.TryCreate(url.Trim(), UriKind.Absolute, out uri)) return false;
+            string host = uri.Host.ToLowerInvariant();
+            string path = (uri.AbsolutePath ?? string.Empty).Trim('/');
+            if (host == "www.zhihuishu.com" || host == "zhihuishu.com" || host == "passport.zhihuishu.com")
+                return path.Length == 0 || path.Equals("login", StringComparison.OrdinalIgnoreCase);
+            return false;
+        }
     }
 }
