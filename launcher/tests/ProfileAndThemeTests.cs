@@ -19,6 +19,7 @@ namespace TimeSaver.Tests
             UnipusUnifiedSave(runner);
             DomoocLockCleanup(runner);
             AutovisorQuickStartAndXuexitong2611(runner);
+            UnipusCredentialPreflight(runner);
         }
 
         private static void AccountProfiles(Runner runner)
@@ -187,6 +188,88 @@ namespace TimeSaver.Tests
             File.WriteAllText(Path.Combine(xue2611, "main.exe"), "stub", new UTF8Encoding(false));
             ToolDefinition xueDef = ToolCatalog.CreateDefault(PathResolver.ForRoot(xueRoot)).Find("xuexitong");
             runner.Equal("默认识别 xuexitong_shuake26.11.29 目录", @"xuexitong_shuake26.11.29\exe)", xueDef.Directory);
+        }
+
+        private static void UnipusCredentialPreflight(Runner runner)
+        {
+            runner.Section("UnipusAI 无账号启动防闪退预检");
+
+            string root = Temp.NewDirectory("uni-preflight");
+            string uniDir = Path.Combine(root, "UnipusAI-v3.6-windows-x86-64");
+            Directory.CreateDirectory(uniDir);
+            File.WriteAllText(Path.Combine(uniDir, "UnipusAI.exe"), "stub", new UTF8Encoding(false));
+            string cfg = Path.Combine(uniDir, "config.json");
+
+            LauncherContext ctx = LauncherContext.Create(PathResolver.ForRoot(root));
+            ToolDefinition uni = ctx.Catalog.Find("unipus");
+
+            // 1. Empty config -> blocked before UnipusAI.exe can flash-crash
+            File.WriteAllText(cfg, "{\"username\":\"\",\"password\":\"\",\"cookie\":\"\",\"authorization\":\"\",\"refresh_token\":\"\"}", new UTF8Encoding(false));
+            PreflightReport emptyReport = ctx.Runner.Preflight(uni, uni.Modes[0]);
+            runner.True("未配置账号时预检阻断启动", emptyReport.Blocked);
+            LaunchResult dumpBlocked = ctx.Runner.LaunchUnipusDumpText(uni);
+            runner.Equal("未配置账号时增量补抓阻断启动", "Failed", dumpBlocked.Outcome.ToString());
+            runner.True("增量补抓提示先配置账号密码", dumpBlocked.Message.IndexOf("账号", StringComparison.Ordinal) >= 0, dumpBlocked.Message);
+
+            // 2. Username only (empty password) -> still blocked (matches upstream Config::validate)
+            File.WriteAllText(cfg, "{\"username\":\"13800138000\",\"password\":\"\",\"cookie\":\"\",\"authorization\":\"\",\"refresh_token\":\"\"}", new UTF8Encoding(false));
+            runner.True("仅填账号未填密码时仍阻断启动", ctx.Runner.Preflight(uni, uni.Modes[0]).Blocked);
+
+            // 3. Cookie without jwt= or authorization -> blocked
+            File.WriteAllText(cfg, "{\"username\":\"\",\"password\":\"\",\"cookie\":\"foo=bar; jwt=\",\"authorization\":\"\",\"refresh_token\":\"\"}", new UTF8Encoding(false));
+            runner.True("Cookie 不含有效 jwt 时阻断启动", ctx.Runner.Preflight(uni, uni.Modes[0]).Blocked);
+
+            // 4. Username + password -> allowed
+            File.WriteAllText(cfg, "{\"username\":\"13800138000\",\"password\":\"secret\",\"cookie\":\"\",\"authorization\":\"\",\"refresh_token\":\"\"}", new UTF8Encoding(false));
+            runner.True("填写账号和密码后预检放行", !ctx.Runner.Preflight(uni, uni.Modes[0]).Blocked);
+
+            // 5. Refresh token alone -> allowed
+            File.WriteAllText(cfg, "{\"username\":\"\",\"password\":\"\",\"cookie\":\"\",\"authorization\":\"\",\"refresh_token\":\"rt-123\"}", new UTF8Encoding(false));
+            runner.True("仅有 refresh_token 时预检放行", !ctx.Runner.Preflight(uni, uni.Modes[0]).Blocked);
+
+            // 6. Cookie with valid jwt= -> allowed
+            File.WriteAllText(cfg, "{\"username\":\"\",\"password\":\"\",\"cookie\":\"a=1; jwt=tok123; b=2\",\"authorization\":\"\",\"refresh_token\":\"\"}", new UTF8Encoding(false));
+            runner.True("Cookie 含有效 jwt= 时预检放行", !ctx.Runner.Preflight(uni, uni.Modes[0]).Blocked);
+
+            // 7. UnipusAI v3.7 nested "unipusai" config object + directory detection
+            string root37 = Temp.NewDirectory("uni-v37");
+            string uni37Dir = Path.Combine(root37, "UnipusAI-v3.7-windows-amd64");
+            Directory.CreateDirectory(uni37Dir);
+            File.WriteAllText(Path.Combine(uni37Dir, "UnipusAI.exe"), "stub", new UTF8Encoding(false));
+            string cfg37 = Path.Combine(uni37Dir, "config.json");
+            File.WriteAllText(cfg37,
+                "{\n" +
+                "  \"site\": \"unipusai\",\n" +
+                "  \"api_key\": \"k-old\",\n" +
+                "  \"base_url\": \"https://api.deepseek.com\",\n" +
+                "  \"model\": \"deepseek-flash\",\n" +
+                "  \"unipusai\": {\n" +
+                "    \"username\": \"\",\n" +
+                "    \"password\": \"\",\n" +
+                "    \"cookie\": \"\",\n" +
+                "    \"authorization\": \"\",\n" +
+                "    \"refresh_token\": \"\",\n" +
+                "    \"learning_strategy\": \"learn_all_compusory_course\"\n" +
+                "  }\n" +
+                "}\n",
+                new UTF8Encoding(false));
+
+            LauncherContext ctx37 = LauncherContext.Create(PathResolver.ForRoot(root37));
+            ToolDefinition uni37 = ctx37.Catalog.Find("unipus");
+            runner.Equal("默认识别 UnipusAI-v3.7-windows-amd64 目录", "UnipusAI-v3.7-windows-amd64", uni37.Directory);
+            runner.True("v3.7 嵌套配置未填账号时阻断启动", ctx37.Runner.Preflight(uni37, uni37.Modes[0]).Blocked);
+
+            UnipusSettings loaded37 = UnipusSettings.Load(cfg37);
+            loaded37.LearningStrategy = "learn_all_course";
+            loaded37.SaveAll(ctx37.Backups, "13900139000", SecretChange.Replace, "pass-37", SecretChange.Keep, "");
+            UnipusSettings reloaded37 = UnipusSettings.Load(cfg37);
+            runner.Equal("v3.7 保存后正确回读嵌套账号", "13900139000", reloaded37.Username);
+            runner.True("v3.7 保存后识别已配置密码", reloaded37.PasswordConfigured);
+            runner.True("v3.7 保存后保留顶层 API Key", reloaded37.ApiKeyConfigured);
+            runner.Equal("v3.7 保存后更新嵌套学习策略", "learn_all_course", reloaded37.LearningStrategy);
+            runner.True("v3.7 保存账号密码后预检放行", !ctx37.Runner.Preflight(uni37, uni37.Modes[0]).Blocked);
+            JsonValue parsed37 = JsonDocument.Parse(File.ReadAllText(cfg37, Encoding.UTF8)).Root;
+            runner.True("v3.7 账号写入 nested unipusai 而非顶层", parsed37.Get("username") == null && parsed37.Get("unipusai").Get("username").Text == "13900139000");
         }
     }
 }

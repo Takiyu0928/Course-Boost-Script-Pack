@@ -28,6 +28,7 @@ namespace TimeSaver.Model
         public string WhisperModel = "base";
         public string WhisperLanguage = "auto";
         public bool ApiKeyConfigured;
+        public bool HasLoginCredentials;
         public List<string> Warnings = new List<string>();
 
         private JsonDocument _document;
@@ -52,12 +53,13 @@ namespace TimeSaver.Model
             if (root == null || root.Kind != JsonKind.Object)
                 throw new InvalidDataException("config.json 顶层不是 JSON 对象: " + path);
 
+            JsonValue accountScope = AccountScope(root);
             settings.BaseUrl = ReadString(root, "base_url", settings.Warnings, string.Empty);
-            settings.Username = ReadString(root, "username", settings.Warnings, string.Empty);
-            JsonValue password = root.Get("password");
+            settings.Username = ReadString(accountScope, "username", settings.Warnings, string.Empty);
+            JsonValue password = accountScope.Get("password");
             settings.PasswordConfigured = password != null && password.Kind == JsonKind.String && !string.IsNullOrEmpty(password.Text);
             settings.Model = ReadString(root, "model", settings.Warnings, string.Empty);
-            settings.LearningStrategy = ReadString(root, "learning_strategy", settings.Warnings, "learn_all_compusory_course");
+            settings.LearningStrategy = ReadString(accountScope, "learning_strategy", settings.Warnings, "learn_all_compusory_course");
             settings.WhisperModel = ReadString(root, "whisper_model", settings.Warnings, "base");
             settings.WhisperLanguage = ReadString(root, "whisper_language", settings.Warnings, "auto");
 
@@ -75,6 +77,7 @@ namespace TimeSaver.Model
 
             JsonValue apiKey = root.Get("api_key");
             settings.ApiKeyConfigured = apiKey != null && apiKey.Kind == JsonKind.String && !string.IsNullOrEmpty(apiKey.Text);
+            settings.HasLoginCredentials = HasValidLoginCredentials(root);
 
             if (settings.ApiKeyConfigured == false && apiKey != null && apiKey.Kind != JsonKind.String && apiKey.Kind != JsonKind.Null)
                 settings.Warnings.Add("api_key 的类型是 " + apiKey.Kind + "，不是字符串；保存时会写成字符串。");
@@ -190,9 +193,10 @@ namespace TimeSaver.Model
             }
 
             JsonValue root = _document.Root;
+            JsonValue accountScope = AccountScope(root);
             root.Set("base_url", JsonValue.NewString(BaseUrl ?? string.Empty));
             root.Set("model", JsonValue.NewString(Model ?? string.Empty));
-            root.Set("learning_strategy", JsonValue.NewString(
+            accountScope.Set("learning_strategy", JsonValue.NewString(
                 string.IsNullOrEmpty(LearningStrategy) ? "learn_all_compusory_course" : LearningStrategy));
             root.Set("max_tokens", JsonValue.NewNumber(MaxTokens));
             root.Set("temperature", JsonValue.NewNumber(Temperature));
@@ -230,20 +234,21 @@ namespace TimeSaver.Model
                 if (entry != null) backupPath = entry.FilePath;
             }
             JsonValue root = latest._document.Root;
-            root.Set("username", JsonValue.NewString(username));
-            if (passwordChange == SecretChange.Replace) root.Set("password", JsonValue.NewString(newPassword));
-            else if (passwordChange == SecretChange.Clear) root.Set("password", JsonValue.NewString(string.Empty));
+            JsonValue accountScope = AccountScope(root);
+            accountScope.Set("username", JsonValue.NewString(username));
+            if (passwordChange == SecretChange.Replace) accountScope.Set("password", JsonValue.NewString(newPassword));
+            else if (passwordChange == SecretChange.Clear) accountScope.Set("password", JsonValue.NewString(string.Empty));
             if (switching || passwordChange != SecretChange.Keep)
             {
                 foreach (string key in new string[] { "cookie", "authorization", "refresh_token", "open_id", "x_annotator_auth_token" })
-                    root.Set(key, JsonValue.NewString(string.Empty));
+                    accountScope.Set(key, JsonValue.NewString(string.Empty));
                 foreach (string key in new string[] { "jwt_expire", "rt_expire" })
-                    root.Set(key, JsonValue.NewNumber(0));
+                    accountScope.Set(key, JsonValue.NewNumber(0));
             }
             if (switching)
             {
                 foreach (string key in new string[] { "course_id", "class_id", "curricula_id", "u_school", "publish_version" })
-                    root.Set(key, JsonValue.NewString(string.Empty));
+                    accountScope.Set(key, JsonValue.NewString(string.Empty));
             }
             TextFile.WriteUtf8Atomic(_path, latest._document.Render());
             return backupPath;
@@ -295,9 +300,10 @@ namespace TimeSaver.Model
             }
 
             JsonValue root = latest._document.Root;
+            JsonValue accountScope = AccountScope(root);
             root.Set("base_url", JsonValue.NewString(BaseUrl ?? string.Empty));
             root.Set("model", JsonValue.NewString(Model ?? string.Empty));
-            root.Set("learning_strategy", JsonValue.NewString(
+            accountScope.Set("learning_strategy", JsonValue.NewString(
                 string.IsNullOrEmpty(LearningStrategy) ? "learn_all_compusory_course" : LearningStrategy));
             root.Set("max_tokens", JsonValue.NewNumber(MaxTokens));
             root.Set("temperature", JsonValue.NewNumber(Temperature));
@@ -311,20 +317,20 @@ namespace TimeSaver.Model
 
             if (accountChanged)
             {
-                root.Set("username", JsonValue.NewString(trimmedUser));
-                if (passwordChange == SecretChange.Replace) root.Set("password", JsonValue.NewString(newPassword));
-                else if (passwordChange == SecretChange.Clear) root.Set("password", JsonValue.NewString(string.Empty));
+                accountScope.Set("username", JsonValue.NewString(trimmedUser));
+                if (passwordChange == SecretChange.Replace) accountScope.Set("password", JsonValue.NewString(newPassword));
+                else if (passwordChange == SecretChange.Clear) accountScope.Set("password", JsonValue.NewString(string.Empty));
                 if (switching || passwordChange != SecretChange.Keep)
                 {
                     foreach (string key in new string[] { "cookie", "authorization", "refresh_token", "open_id", "x_annotator_auth_token" })
-                        root.Set(key, JsonValue.NewString(string.Empty));
+                        accountScope.Set(key, JsonValue.NewString(string.Empty));
                     foreach (string key in new string[] { "jwt_expire", "rt_expire" })
-                        root.Set(key, JsonValue.NewNumber(0));
+                        accountScope.Set(key, JsonValue.NewNumber(0));
                 }
                 if (switching)
                 {
                     foreach (string key in new string[] { "course_id", "class_id", "curricula_id", "u_school", "publish_version" })
-                        root.Set(key, JsonValue.NewString(string.Empty));
+                        accountScope.Set(key, JsonValue.NewString(string.Empty));
                 }
             }
 
@@ -341,7 +347,70 @@ namespace TimeSaver.Model
             ApiKeyConfigured = apiKeyChange == SecretChange.Replace
                 ? !string.IsNullOrEmpty(newApiKey)
                 : (apiKeyChange == SecretChange.Clear ? false : latest.ApiKeyConfigured);
+            HasLoginCredentials = HasValidLoginCredentials(latest._document.Root);
             return backupPath;
+        }
+
+        /// <summary>
+        /// Returns the nested "unipusai" object for UnipusAI v3.7+ configs, or the top-level
+        /// object for legacy flat v3.6 configs.
+        /// </summary>
+        private static JsonValue AccountScope(JsonValue root)
+        {
+            if (root != null && root.Kind == JsonKind.Object)
+            {
+                JsonValue nested = root.Get("unipusai");
+                if (nested != null && nested.Kind == JsonKind.Object) return nested;
+            }
+            return root;
+        }
+
+        /// <summary>
+        /// Mirrors UnipusAI 3.6/3.7 Config::validate(): requires username+password, a refresh_token,
+        /// or a cookie paired with jwt= / authorization; otherwise UnipusAI.exe exits immediately.
+        /// </summary>
+        public static bool HasValidLoginCredentials(JsonValue root)
+        {
+            if (root == null || root.Kind != JsonKind.Object) return false;
+            return HasValidLoginCredentialsInObject(AccountScope(root));
+        }
+
+        private static bool HasValidLoginCredentialsInObject(JsonValue obj)
+        {
+            string user = GetNonEmptyString(obj, "username");
+            string pwd = GetNonEmptyString(obj, "password");
+            if (user.Length > 0 && pwd.Length > 0) return true;
+
+            string refresh = GetNonEmptyString(obj, "refresh_token");
+            if (refresh.Length > 0) return true;
+
+            string cookie = GetNonEmptyString(obj, "cookie");
+            if (cookie.Length > 0)
+            {
+                string auth = GetNonEmptyString(obj, "authorization");
+                if (auth.Length > 0 || HasCookieJwt(cookie)) return true;
+            }
+            return false;
+        }
+
+        private static string GetNonEmptyString(JsonValue obj, string key)
+        {
+            JsonValue val = obj.Get(key);
+            if (val == null || val.Kind != JsonKind.String || string.IsNullOrEmpty(val.Text)) return string.Empty;
+            return val.Text;
+        }
+
+        internal static bool HasCookieJwt(string cookie)
+        {
+            if (string.IsNullOrEmpty(cookie)) return false;
+            string[] parts = cookie.Split(';');
+            for (int i = 0; i < parts.Length; i++)
+            {
+                string part = parts[i].Trim();
+                if (part.StartsWith("jwt=", StringComparison.Ordinal) && part.Length > 4)
+                    return true;
+            }
+            return false;
         }
 
         internal static bool SameApiOrigin(string first, string second)

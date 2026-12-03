@@ -29,7 +29,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $targetTag = 'v0.2.2'
+          $targetTag = 'v0.2.3'
           gh release view $targetTag --repo $env:GITHUB_REPOSITORY --json tagName 2>$null
           if ($LASTEXITCODE -eq 0) {
             Write-Output "$targetTag already exists; leaving it unchanged."
@@ -41,7 +41,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Core tests failed' }
           & ./launcher/build/TimeSaver.Tests.exe --ui-selftest
           if ($LASTEXITCODE -ne 0) { throw 'UI tests failed' }
-          python packaging/build_full_pack.py dist --from-clean-base
+          python packaging/build_full_pack.py dist
           if ($LASTEXITCODE -ne 0) { throw 'Clean bundle verification failed' }
           New-Item -ItemType Directory -Path dist/launcher-stage/launcher/assets/icon-v1 -Force | Out-Null
           Copy-Item TimeSaver.exe, README.md dist/launcher-stage/
@@ -53,19 +53,21 @@ jobs:
           $hash = (Get-FileHash "dist/TimeSaver-$targetTag-launcher-update.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
           "$hash  TimeSaver-$targetTag-launcher-update.zip" | Set-Content dist/SHA256SUMS-launcher-update.txt -Encoding ascii
           $notes = @'
-          ## Time Saver v0.2.2 · 学习通升级 26.11.29 & Autovisor 开箱即用优化
+          ## Time Saver v0.2.3 · 学习通 UAC 提权修复、UnipusAI 3.7 升级防闪退 & 全新图标
 
           ### 本次核心更新
-          - **升级学习通刷课脚本至最新 `xuexitong_shuake26.11.29`**：完整替换旧版 26.10，修复 `start.exe` 启动报错（`IndexError: list index out of range`）；启动器启动学习通前还会自动检测并修复旧配置中的空 `cour` / `file_name` 数组。
-          - **Autovisor（智慧树）开箱即用极简引导**：
-            - 将「课程链接」置顶为唯一必填项（账号密码可留空，启动后在浏览器扫码登录即可）；
-            - 新增 **「打开智慧树 ↗」** 与 **「从剪贴板粘贴」**（自动提取并去重 `https://` 课程链接，智能提醒误填首页链接）；
-            - 未填有效课程链接时在启动前拦截并提示 2 步上手指引，不再直接弹出让人困惑的底层错误日志；粘贴后点顶部「▶ 启动」自动保存并启动。
-          - **现代双栏界面 & 实用增强**：深色 / 浅色主题一键切换、零弹窗底部保存浮条、多账号预设切换、UnipusAI 统一保存与 AI 快捷预设 + `dump-text` 增量补抓、domooc 三模式卡片与一键清理 `parent.lock`、可选进程树清理，并保留原有 `TimeSaver.ico` 图标。
+          - **修复学习通「保存并启动」报错「请求的操作需要提升」**：
+            - `xuexitong_shuake26.11.29` 的 `start.exe` 内置了管理员权限声明，启动器现会在遇到 Win32 错误 `740` 时自动通过 UAC 提权启动（用户取消授权时清晰提示），并采用有限权限查询兼容管理员进程的运行状态与防重复检测。
+            - 同步修复学习通备选入口 `task\main.exe` 工作目录问题，确保相对路径配置正确加载。
+          - **升级 UnipusAI 至 `3.7` 并修复未配置账号启动闪退**：
+            - 完整适配 `UnipusAI 3.7` 的嵌套 `unipusai` 配置结构（同时向下兼容 `3.6` 扁平配置与旧目录）。
+            - 启动与「增量补抓缺失单元」前先校验是否已保存有效登录凭证（账号密码 / `refresh_token` / 有效 Cookie），未配置时直接提示而不闪退。
+          - **全新应用图标**：将启动器（EXE、窗口、侧栏、系统托盘）与 README 图标统一替换为全新设计的「书页化作秒表」多分辨率图标。
+          - **延续既有亮点**：Autovisor 3.18.4 开箱即用课程链接引导与剪贴板提取、domooc 本机版三模式与 `parent.lock` 清理、深浅主题一键切换、多账号预设管理与无损配置备份。
 
           ### 下载说明
-          - **新用户（完整整合包）**：下载 `Course-Boost-Script-Pack-v0.2.2-windows-x64-full.zip`（含 Autovisor 3.18.4、UnipusAI 3.6、学习通脚本 26.11.29、domooc 本机版 Firefox 158.0.1 与最新启动器），解压后双击 `TimeSaver.exe` 即可使用。
-          - **老用户（仅更新启动器）**：下载 `TimeSaver-v0.2.2-launcher-update.zip`，先从系统托盘退出旧启动器，再解压到原整合包根目录覆盖即可（同时兼容旧目录 `xuexitong_shuake26.10` 与新目录 `xuexitong_shuake26.11.29`）。
+          - **新用户（完整整合包）**：下载 `Course-Boost-Script-Pack-v0.2.3-windows-x64-full.zip`（含 Autovisor 3.18.4、UnipusAI 3.7、学习通脚本 26.11.29、domooc 本机版 Firefox 158.0.1 与最新启动器），解压后双击 `TimeSaver.exe` 即可使用。
+          - **老用户（仅更新启动器）**：下载 `TimeSaver-v0.2.3-launcher-update.zip`，先从系统托盘退出旧启动器，再解压到原整合包根目录覆盖即可（向下兼容旧版 `UnipusAI-v3.6-windows-x86-64` 与 `xuexitong_shuake26.10` 目录）。
 
           ### 致谢与授权
           本整合包仅负责本地启动器与干净打包，核心刷课能力均归功于各原项目作者（见 README 致谢列表）。随包附各上游许可证与源码归档；学习通脚本仅限非商业用途，严禁商业售卖。

@@ -133,6 +133,22 @@ namespace TimeSaver.App
 
             if (string.Equals(tool.Id, "unipus", StringComparison.OrdinalIgnoreCase))
             {
+                string cfgPath = _context.ConfigPath(tool);
+                if (File.Exists(cfgPath))
+                {
+                    try
+                    {
+                        UnipusSettings uni = UnipusSettings.Load(cfgPath);
+                        if (!uni.HasLoginCredentials)
+                            report.Add("U 校园账号", false, false,
+                                "请先填写并保存 U 校园账号和密码后再启动（未配置账号时 UnipusAI 会直接闪退）");
+                        else
+                            report.Add("U 校园账号", true, false,
+                                string.IsNullOrEmpty(uni.Username) ? "已配置登录凭证" : "已配置账号 " + uni.Username);
+                    }
+                    catch { }
+                }
+
                 string modelCache = Path.Combine(directory, ".model_cache");
                 if (!Directory.Exists(modelCache))
                     report.Add("模型缓存目录", true, true, "尚无 " + modelCache + "（首次启动会下载 whisper 模型）");
@@ -247,7 +263,7 @@ namespace TimeSaver.App
 
             string workingDirectory = string.IsNullOrEmpty(entry.WorkingDirectoryRelative)
                 ? Path.GetDirectoryName(exePath)
-                : Path.Combine(directory, LauncherContext.NormalizeRelative(entry.WorkingDirectoryRelative));
+                : Path.GetFullPath(Path.Combine(directory, LauncherContext.NormalizeRelative(entry.WorkingDirectoryRelative)));
 
             // duplicate guard: our own record first, then a same-image process we did not start
             LaunchResult existing = new LaunchResult();
@@ -423,8 +439,19 @@ namespace TimeSaver.App
                 result.Message = "请先停止正在运行的 UnipusAI，再执行增量补抓";
                 return result;
             }
-            if (!File.Exists(_context.ConfigPath(tool)))
+            string cfgPath = _context.ConfigPath(tool);
+            if (!File.Exists(cfgPath))
                 return new LaunchResult { Outcome = LaunchOutcome.Failed, Message = "增量补抓需要已保存的 UnipusAI 配置" };
+            try
+            {
+                UnipusSettings uni = UnipusSettings.Load(cfgPath);
+                if (!uni.HasLoginCredentials)
+                    return new LaunchResult { Outcome = LaunchOutcome.Failed, Message = "请先填写并保存 U 校园账号和密码后再执行增量补抓" };
+            }
+            catch (Exception error)
+            {
+                return new LaunchResult { Outcome = LaunchOutcome.Failed, Message = "无法读取 UnipusAI 配置：" + error.Message };
+            }
             Dictionary<string, string> environment = new Dictionary<string, string>();
             environment["HF_HOME"] = Path.Combine(directory, ".model_cache");
             environment["HF_ENDPOINT"] = "https://hf-mirror.com";

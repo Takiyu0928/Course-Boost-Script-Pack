@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Net;
@@ -21,6 +22,7 @@ namespace TimeSaver.Tests
         public static void Run(Runner runner)
         {
             ProcessOwnership(runner);
+            ElevationFallback(runner);
             ForeignProcessUntouched(runner);
             ProcessTreeStop(runner, false);
             ProcessTreeStop(runner, true);
@@ -82,6 +84,107 @@ namespace TimeSaver.Tests
             StopResult second = supervisor.ForceStop("helper-2");
             runner.Equal("第二个进程同样只被强制结束一次", "ForceKilled", second.Outcome.ToString());
             Thread.Sleep(200);
+        }
+
+        private static void ElevationFallback(Runner runner)
+        {
+            runner.Section("管理员权限进程（ERROR 740）自动提权与状态识别");
+
+            string self = SelfPath();
+            string workDirectory = Temp.NewDirectory("elev");
+
+            string queriedPath = ProcessSupervisor.TryQueryProcessImagePath(Process.GetCurrentProcess().Id);
+            runner.True("有限权限查询可读取进程完整路径",
+                !string.IsNullOrEmpty(queriedPath) &&
+                string.Equals(Path.GetFullPath(queriedPath), Path.GetFullPath(self), StringComparison.OrdinalIgnoreCase),
+                queriedPath ?? "null");
+            DateTime queriedStart;
+            runner.True("有限权限查询可读取进程创建时间",
+                ProcessSupervisor.TryQueryProcessStartTimeUtc(Process.GetCurrentProcess().Id, out queriedStart) &&
+                queriedStart > DateTime.MinValue,
+                queriedStart.ToString("O"));
+
+            // 1. Simulate Win32 error 740 on CreateProcess, verify fallback to UseShellExecute=true + Verb=runas
+            List<ProcessStartInfo> calls = new List<ProcessStartInfo>();
+            int spawnedPid = 0;
+            try
+            {
+                ProcessSupervisor supervisor = new ProcessSupervisor();
+                supervisor.ElevationProbe = delegate() { return false; };
+                supervisor.ProcessStarter = delegate(ProcessStartInfo info)
+                {
+                    calls.Add(info);
+                    if (!info.UseShellExecute) throw new Win32Exception(740, "请求的操作需要提升。");
+                    ProcessStartInfo real = new ProcessStartInfo();
+                    real.FileName = self;
+                    real.Arguments = "--sleep 25000";
+                    real.WorkingDirectory = workDirectory;
+                    real.UseShellExecute = false;
+                    real.CreateNoWindow = true;
+                    Process started = Process.Start(real);
+                    if (started != null) spawnedPid = started.Id;
+                    return started;
+                };
+
+                LaunchResult launched = supervisor.Start("xuexitong", self, new string[0], workDirectory, null, null);
+                runner.Equal("错误 740 后回退 UAC 启动成功", "Started", launched.Outcome.ToString());
+                runner.EqualInt("先后尝试直接启动与提权启动共 2 次", 2, calls.Count);
+                runner.True("第 1 次使用 UseShellExecute=false", !calls[0].UseShellExecute);
+                runner.True("第 2 次使用 UseShellExecute=true", calls[1].UseShellExecute);
+                runner.Equal("第 2 次使用 Verb=runas", "runas", calls[1].Verb);
+                runner.True("返回文案包含管理员权限提示", launched.Message.IndexOf("管理员权限", StringComparison.Ordinal) >= 0, launched.Message);
+                runner.True("提权进程标记 Elevated=true", supervisor.GetOwned("xuexitong") != null && supervisor.GetOwned("xuexitong").Elevated);
+                runner.True("提权进程被识别为运行中", supervisor.IsRunning("xuexitong"));
+
+                StopResult stopSoft = supervisor.RequestStop("xuexitong", 200);
+                runner.Equal("非管理员启动器软停止提权进程返回 StillRunning", "StillRunning", stopSoft.Outcome.ToString());
+                runner.True("软停止提示在工具窗口手动关闭", stopSoft.Message.IndexOf("手动关闭", StringComparison.Ordinal) >= 0, stopSoft.Message);
+
+                StopResult stopHard = supervisor.ForceStop("xuexitong", true, 200);
+                runner.Equal("非管理员启动器强停提权进程返回 Failed", "Failed", stopHard.Outcome.ToString());
+                runner.True("强停提示在工具窗口手动关闭", stopHard.Message.IndexOf("手动关闭", StringComparison.Ordinal) >= 0, stopHard.Message);
+                using (Process check = Process.GetProcessById(spawnedPid))
+                    runner.True("提权进程未被误杀", !check.HasExited);
+            }
+            finally
+            {
+                if (spawnedPid > 0)
+                {
+                    try
+                    {
+                        using (Process p = Process.GetProcessById(spawnedPid))
+                        {
+                            if (!p.HasExited) p.Kill();
+                        }
+                    }
+                    catch { }
+                }
+            }
+
+            // 2. Simulate UAC cancellation (Win32 error 1223)
+            ProcessSupervisor cancelSup = new ProcessSupervisor();
+            cancelSup.ProcessStarter = delegate(ProcessStartInfo info)
+            {
+                if (!info.UseShellExecute) throw new Win32Exception(740, "请求的操作需要提升。");
+                throw new Win32Exception(1223, "操作已被用户取消。");
+            };
+            LaunchResult cancelled = cancelSup.Start("uac-cancel", self, new string[0], workDirectory, null, null);
+            runner.Equal("取消 UAC 授权返回 Failed", "Failed", cancelled.Outcome.ToString());
+            runner.True("取消 UAC 提示明确", cancelled.Message.IndexOf("取消管理员权限授权", StringComparison.Ordinal) >= 0, cancelled.Message);
+
+            // 3. Refuse UAC fallback when custom environment variables are required
+            ProcessSupervisor envSup = new ProcessSupervisor();
+            int envAttempts = 0;
+            envSup.ProcessStarter = delegate(ProcessStartInfo info)
+            {
+                envAttempts++;
+                throw new Win32Exception(740, "请求的操作需要提升。");
+            };
+            Dictionary<string, string> env = new Dictionary<string, string>();
+            env["HF_HOME"] = workDirectory;
+            LaunchResult envFail = envSup.Start("uac-env", self, new string[0], workDirectory, env, null);
+            runner.Equal("带自定义环境变量拒绝提权回退", "Failed", envFail.Outcome.ToString());
+            runner.EqualInt("拒绝回退后不再二次启动", 1, envAttempts);
         }
 
         private static void ForeignProcessUntouched(Runner runner)
@@ -256,6 +359,7 @@ namespace TimeSaver.Tests
             File.WriteAllText(Path.Combine(legacyRoot, "task", "main.exe"), "test fixture only");
             ToolDefinition nested = ToolCatalog.CreateDefault(PathResolver.ForRoot(layoutRoot)).Find("xuexitong");
             runner.Equal("新版 main 入口保留 task 子目录", @"task\main.exe", nested.FindEntry("main").ExeRelativePath);
+            runner.Equal("新版 main 工作目录指向工具根目录", ".", nested.FindEntry("main").WorkingDirectoryRelative);
             runner.True("新版预检要求实际存在的 main 路径", Array.IndexOf(nested.RequiredFiles, @"task\main.exe") >= 0, "错误路径");
             File.WriteAllText(Path.Combine(legacyRoot, "main.exe"), "test fixture only");
             ToolDefinition legacy = ToolCatalog.CreateDefault(PathResolver.ForRoot(layoutRoot)).Find("xuexitong");

@@ -2406,8 +2406,12 @@ namespace TimeSaver.Ui
                 if (!File.Exists(jsonPath)) return string.Empty;
                 Config.JsonValue root = Config.JsonDocument.Parse(File.ReadAllText(jsonPath, new System.Text.UTF8Encoding(false))).Root;
                 if (root == null || root.Kind != Config.JsonKind.Object) return string.Empty;
-                Config.JsonValue u = root.Get(userKey);
-                Config.JsonValue p = root.Get(pwdKey);
+                Config.JsonValue scope = root;
+                Config.JsonValue nested = root.Get("unipusai");
+                if (nested != null && nested.Kind == Config.JsonKind.Object && root.Get(userKey) == null)
+                    scope = nested;
+                Config.JsonValue u = scope.Get(userKey);
+                Config.JsonValue p = scope.Get(pwdKey);
                 if (u == null || u.Kind != Config.JsonKind.String || !string.Equals(u.Text.Trim(), username, StringComparison.Ordinal))
                     return string.Empty;
                 return p != null && p.Kind == Config.JsonKind.String ? p.Text : string.Empty;

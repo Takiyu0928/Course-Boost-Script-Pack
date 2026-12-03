@@ -1,7 +1,12 @@
 using System;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
+using System.Threading;
 
 namespace TimeSaver.Core
 {
@@ -42,6 +47,7 @@ namespace TimeSaver.Core
         public int ProcessId;
         public DateTime StartTimeUtc;
         public DateTime StartedAtUtc;
+        public bool Elevated;
 
         public bool Matches(Process process)
         {
@@ -49,6 +55,9 @@ namespace TimeSaver.Core
             try
             {
                 if (process.Id != ProcessId) return false;
+                DateTime actual;
+                if (ProcessSupervisor.TryQueryProcessStartTimeUtc(process.Id, out actual))
+                    return actual == StartTimeUtc;
                 return process.StartTime.ToUniversalTime() == StartTimeUtc;
             }
             catch
@@ -70,10 +79,137 @@ namespace TimeSaver.Core
     /// </summary>
     public sealed class ProcessSupervisor
     {
+        private const int ErrorElevationRequired = 740;
+        private const int ErrorCancelled = 1223;
+        private const uint ProcessQueryLimitedInformation = 0x1000;
+        private const uint StillActive = 259;
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, int processId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr handle);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetProcessTimes(
+            IntPtr processHandle,
+            out long creationTime,
+            out long exitTime,
+            out long kernelTime,
+            out long userTime);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetExitCodeProcess(IntPtr processHandle, out uint exitCode);
+
+        [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "QueryFullProcessImageNameW", CharSet = CharSet.Unicode)]
+        private static extern bool QueryFullProcessImageName(
+            IntPtr processHandle,
+            uint flags,
+            StringBuilder exeName,
+            ref uint size);
+
         private readonly Dictionary<string, OwnedProcess> _owned =
             new Dictionary<string, OwnedProcess>(StringComparer.OrdinalIgnoreCase);
         private readonly object _gate = new object();
         private readonly object _startGate = new object();
+
+        // Test seam for deterministic unit testing of UAC elevation fallback without triggering a prompt.
+        internal Func<ProcessStartInfo, Process> ProcessStarter { get; set; }
+        internal Func<bool> ElevationProbe { get; set; }
+
+        internal bool IsLauncherElevated()
+        {
+            if (ElevationProbe != null) return ElevationProbe();
+            return IsCurrentProcessElevated();
+        }
+
+        internal static bool IsCurrentProcessElevated()
+        {
+            try
+            {
+                using (WindowsIdentity identity = WindowsIdentity.GetCurrent())
+                {
+                    if (identity == null) return false;
+                    return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        internal static bool TryQueryProcessStartTimeUtc(int processId, out DateTime startTimeUtc)
+        {
+            startTimeUtc = DateTime.MinValue;
+            IntPtr handle = OpenProcess(ProcessQueryLimitedInformation, false, processId);
+            if (handle == IntPtr.Zero) return false;
+            try
+            {
+                long creation, exit, kernel, user;
+                if (!GetProcessTimes(handle, out creation, out exit, out kernel, out user)) return false;
+                startTimeUtc = DateTime.FromFileTimeUtc(creation);
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                CloseHandle(handle);
+            }
+        }
+
+        internal static bool TryQueryProcessStillActive(int processId, DateTime expectedStartTimeUtc, out bool running)
+        {
+            running = false;
+            IntPtr handle = OpenProcess(ProcessQueryLimitedInformation, false, processId);
+            if (handle == IntPtr.Zero) return false;
+            try
+            {
+                long creation, exit, kernel, user;
+                if (!GetProcessTimes(handle, out creation, out exit, out kernel, out user)) return false;
+                if (DateTime.FromFileTimeUtc(creation) != expectedStartTimeUtc)
+                {
+                    running = false;
+                    return true;
+                }
+                uint exitCode;
+                if (!GetExitCodeProcess(handle, out exitCode)) return false;
+                running = exitCode == StillActive;
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                CloseHandle(handle);
+            }
+        }
+
+        internal static string TryQueryProcessImagePath(int processId)
+        {
+            IntPtr handle = OpenProcess(ProcessQueryLimitedInformation, false, processId);
+            if (handle == IntPtr.Zero) return null;
+            try
+            {
+                uint size = 1024;
+                StringBuilder buffer = new StringBuilder((int)size);
+                if (!QueryFullProcessImageName(handle, 0, buffer, ref size)) return null;
+                return buffer.ToString(0, (int)size);
+            }
+            catch
+            {
+                return null;
+            }
+            finally
+            {
+                CloseHandle(handle);
+            }
+        }
 
         public OwnedProcess GetOwned(string toolId)
         {
@@ -101,6 +237,9 @@ namespace TimeSaver.Core
         private static bool IsStillRunning(OwnedProcess owned)
         {
             if (owned == null) return false;
+            bool running;
+            if (TryQueryProcessStillActive(owned.ProcessId, owned.StartTimeUtc, out running))
+                return running;
             try
             {
                 using (Process process = Process.GetProcessById(owned.ProcessId))
@@ -118,6 +257,28 @@ namespace TimeSaver.Core
             {
                 return false;
             }
+        }
+
+        private Process InvokeStart(ProcessStartInfo info)
+        {
+            if (ProcessStarter != null) return ProcessStarter(info);
+            if (info.UseShellExecute && Thread.CurrentThread.GetApartmentState() != ApartmentState.STA)
+            {
+                Process launched = null;
+                Exception captured = null;
+                Thread sta = new Thread(delegate()
+                {
+                    try { launched = Process.Start(info); }
+                    catch (Exception error) { captured = error; }
+                });
+                sta.IsBackground = true;
+                sta.SetApartmentState(ApartmentState.STA);
+                sta.Start();
+                sta.Join();
+                if (captured != null) throw captured;
+                return launched;
+            }
+            return Process.Start(info);
         }
 
         public LaunchResult Start(
@@ -167,12 +328,15 @@ namespace TimeSaver.Core
                 return result;
             }
 
-            ProcessStartInfo startInfo = new ProcessStartInfo();
-            startInfo.FileName = exePath;
-            startInfo.Arguments = ArgumentList.Join(arguments ?? new string[0]);
-            startInfo.WorkingDirectory = string.IsNullOrEmpty(workingDirectory)
+            string resolvedWorkDir = string.IsNullOrEmpty(workingDirectory)
                 ? Path.GetDirectoryName(exePath)
                 : workingDirectory;
+            string joinedArgs = ArgumentList.Join(arguments ?? new string[0]);
+
+            ProcessStartInfo startInfo = new ProcessStartInfo();
+            startInfo.FileName = exePath;
+            startInfo.Arguments = joinedArgs;
+            startInfo.WorkingDirectory = resolvedWorkDir;
             startInfo.UseShellExecute = false;   // never route through cmd.exe / explorer
             startInfo.CreateNoWindow = false;    // console tools must keep their own console window
             startInfo.WindowStyle = ProcessWindowStyle.Normal;
@@ -188,45 +352,24 @@ namespace TimeSaver.Core
 
             try
             {
-                using (Process process = Process.Start(startInfo))
+                using (Process process = InvokeStart(startInfo))
+                    return RecordStarted(toolId, exePath, process, false, expectedProcessNameHint);
+            }
+            catch (Win32Exception error)
+            {
+                if (error.NativeErrorCode == ErrorElevationRequired)
                 {
-                    if (process == null)
+                    if (environment != null && environment.Count > 0)
                     {
                         result.Outcome = LaunchOutcome.Failed;
-                        result.Message = "进程未能启动（Process.Start 返回 null）";
+                        result.Message = "启动失败: 该程序需要管理员权限，但不能附带自定义环境变量通过 UAC 启动";
                         return result;
                     }
-
-                    OwnedProcess owned = new OwnedProcess();
-                    owned.ToolId = toolId;
-                    owned.ExePath = exePath;
-                    owned.ProcessId = process.Id;
-                    try { owned.StartTimeUtc = process.StartTime.ToUniversalTime(); }
-                    catch { owned.StartTimeUtc = DateTime.UtcNow; }
-                    owned.StartedAtUtc = DateTime.UtcNow;
-                    lock (_gate) _owned[toolId] = owned;
-
-                    if (!string.IsNullOrEmpty(expectedProcessNameHint))
-                    {
-                        string actual;
-                        try { actual = process.ProcessName; }
-                        catch { actual = string.Empty; }
-                        if (actual.Length > 0 &&
-                            !string.Equals(actual, expectedProcessNameHint, StringComparison.OrdinalIgnoreCase))
-                        {
-                            result.Outcome = LaunchOutcome.Started;
-                            result.ProcessId = owned.ProcessId;
-                            result.Message = "已启动 PID " + owned.ProcessId + "，但进程名是 " + actual +
-                                             "（预期 " + expectedProcessNameHint + ")，请确认该入口是否正确";
-                            return result;
-                        }
-                    }
-
-                    result.Outcome = LaunchOutcome.Started;
-                    result.ProcessId = owned.ProcessId;
-                    result.Message = "已启动 PID " + owned.ProcessId;
-                    return result;
+                    return StartElevated(toolId, exePath, joinedArgs, resolvedWorkDir, expectedProcessNameHint);
                 }
+                result.Outcome = LaunchOutcome.Failed;
+                result.Message = "启动失败: " + error.Message;
+                return result;
             }
             catch (Exception error)
             {
@@ -234,6 +377,104 @@ namespace TimeSaver.Core
                 result.Message = "启动失败: " + error.Message;
                 return result;
             }
+        }
+
+        /// <summary>
+        /// Fallback used strictly when CreateProcess returns ERROR_ELEVATION_REQUIRED (740) because
+        /// the target executable's own manifest declares requireAdministrator (e.g. Xuexitong start.exe).
+        /// </summary>
+        private LaunchResult StartElevated(
+            string toolId,
+            string exePath,
+            string joinedArgs,
+            string workingDirectory,
+            string expectedProcessNameHint)
+        {
+            LaunchResult result = new LaunchResult();
+            ProcessStartInfo elevatedInfo = new ProcessStartInfo();
+            elevatedInfo.FileName = exePath;
+            elevatedInfo.Arguments = joinedArgs;
+            elevatedInfo.WorkingDirectory = workingDirectory;
+            elevatedInfo.UseShellExecute = true;
+            elevatedInfo.Verb = "runas";
+            elevatedInfo.WindowStyle = ProcessWindowStyle.Normal;
+
+            try
+            {
+                using (Process process = InvokeStart(elevatedInfo))
+                    return RecordStarted(toolId, exePath, process, true, expectedProcessNameHint);
+            }
+            catch (Win32Exception error)
+            {
+                result.Outcome = LaunchOutcome.Failed;
+                result.Message = error.NativeErrorCode == ErrorCancelled
+                    ? "已取消管理员权限授权，未启动"
+                    : "管理员权限启动失败: " + error.Message;
+                return result;
+            }
+            catch (Exception error)
+            {
+                result.Outcome = LaunchOutcome.Failed;
+                result.Message = "管理员权限启动失败: " + error.Message;
+                return result;
+            }
+        }
+
+        private LaunchResult RecordStarted(
+            string toolId,
+            string exePath,
+            Process process,
+            bool elevated,
+            string expectedProcessNameHint)
+        {
+            LaunchResult result = new LaunchResult();
+            if (process == null)
+            {
+                result.Outcome = LaunchOutcome.Failed;
+                result.Message = "进程未能启动（Process.Start 返回 null）";
+                return result;
+            }
+
+            OwnedProcess owned = new OwnedProcess();
+            owned.ToolId = toolId;
+            owned.ExePath = exePath;
+            owned.ProcessId = process.Id;
+            owned.Elevated = elevated;
+            DateTime queriedStart;
+            if (TryQueryProcessStartTimeUtc(process.Id, out queriedStart))
+            {
+                owned.StartTimeUtc = queriedStart;
+            }
+            else
+            {
+                try { owned.StartTimeUtc = process.StartTime.ToUniversalTime(); }
+                catch { owned.StartTimeUtc = DateTime.UtcNow; }
+            }
+            owned.StartedAtUtc = DateTime.UtcNow;
+            lock (_gate) _owned[toolId] = owned;
+
+            if (!string.IsNullOrEmpty(expectedProcessNameHint))
+            {
+                string actual;
+                try { actual = process.ProcessName; }
+                catch { actual = string.Empty; }
+                if (actual.Length > 0 &&
+                    !string.Equals(actual, expectedProcessNameHint, StringComparison.OrdinalIgnoreCase))
+                {
+                    result.Outcome = LaunchOutcome.Started;
+                    result.ProcessId = owned.ProcessId;
+                    result.Message = "已启动 PID " + owned.ProcessId + "，但进程名是 " + actual +
+                                     "（预期 " + expectedProcessNameHint + ")，请确认该入口是否正确";
+                    return result;
+                }
+            }
+
+            result.Outcome = LaunchOutcome.Started;
+            result.ProcessId = owned.ProcessId;
+            result.Message = elevated
+                ? "已以管理员权限启动 PID " + owned.ProcessId
+                : "已启动 PID " + owned.ProcessId;
+            return result;
         }
 
         /// <summary>Ask the owned process to close (CloseMainWindow) and wait for the grace period.</summary>
@@ -245,6 +486,13 @@ namespace TimeSaver.Core
             {
                 result.Outcome = StopOutcome.NotOwned;
                 result.Message = "该工具不是由启动器启动的，启动器不会结束它";
+                return result;
+            }
+
+            if (owned.Elevated && !IsLauncherElevated())
+            {
+                result.Outcome = StopOutcome.StillRunning;
+                result.Message = "该工具以管理员权限运行，启动器无法跨权限关闭，请在工具窗口中手动关闭";
                 return result;
             }
 
@@ -313,6 +561,13 @@ namespace TimeSaver.Core
             OwnedProcess owned = GetOwned(toolId);
             if (owned == null)
                 return new StopResult { Outcome = StopOutcome.NotOwned, Message = "没有可结束的启动器进程" };
+
+            if (owned.Elevated && !IsLauncherElevated())
+                return new StopResult
+                {
+                    Outcome = StopOutcome.Failed,
+                    Message = "该工具以管理员权限运行，启动器无法跨权限结束，请在工具窗口中手动关闭"
+                };
 
             List<Process> children = new List<Process>();
             try
@@ -407,13 +662,19 @@ namespace TimeSaver.Core
                 {
                     try
                     {
-                        ProcessModule module = process.MainModule;
-                        if (module != null && string.Equals(Path.GetFullPath(module.FileName), full, StringComparison.OrdinalIgnoreCase))
+                        string imagePath = TryQueryProcessImagePath(process.Id);
+                        if (string.IsNullOrEmpty(imagePath))
+                        {
+                            ProcessModule module = process.MainModule;
+                            imagePath = module == null ? null : module.FileName;
+                        }
+                        if (!string.IsNullOrEmpty(imagePath) &&
+                            string.Equals(Path.GetFullPath(imagePath), full, StringComparison.OrdinalIgnoreCase))
                             found.Add(process.Id);
                     }
                     catch
                     {
-                        // Access to another user\'s process may be denied.
+                        // Access to another user's process may be denied.
                     }
                 }
             }

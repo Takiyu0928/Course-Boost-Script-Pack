@@ -3,6 +3,8 @@ setlocal
 title UnipusAI - Import missing units
 set "tsUnipusDir=%~dp0"
 if exist "%tsUnipusDir%UnipusAI.exe" goto found
+set "tsUnipusDir=%~dp0UnipusAI-v3.7-windows-amd64\"
+if exist "%tsUnipusDir%UnipusAI.exe" goto found
 set "tsUnipusDir=%~dp0UnipusAI-v3.6-windows-x86-64\"
 if exist "%tsUnipusDir%UnipusAI.exe" goto found
 echo UnipusAI.exe was not found.

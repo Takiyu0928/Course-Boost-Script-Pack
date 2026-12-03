@@ -85,7 +85,7 @@ namespace TimeSaver.Model
         {
             ToolCatalog catalog = new ToolCatalog();
             catalog.Tools.Add(BuildAutovisor());
-            catalog.Tools.Add(BuildUnipus());
+            catalog.Tools.Add(BuildUnipus(paths));
             catalog.Tools.Add(BuildDomooc());
             catalog.Tools.Add(BuildXuexitong(paths));
             catalog.AppendExtras(paths);
@@ -122,12 +122,17 @@ namespace TimeSaver.Model
             return tool;
         }
 
-        private static ToolDefinition BuildUnipus()
+        private static ToolDefinition BuildUnipus(PathResolver paths)
         {
             ToolDefinition tool = new ToolDefinition();
             tool.Id = "unipus";
-            tool.Name = "UnipusAI 3.6";
-            tool.Directory = "UnipusAI-v3.6-windows-x86-64";
+            tool.Name = "UnipusAI 3.7";
+            tool.Directory = "UnipusAI-v3.7-windows-amd64";
+            if (!Directory.Exists(Path.Combine(paths.InstallRoot, tool.Directory)) &&
+                Directory.Exists(Path.Combine(paths.InstallRoot, "UnipusAI-v3.6-windows-x86-64")))
+            {
+                tool.Directory = "UnipusAI-v3.6-windows-x86-64";
+            }
             tool.Description = "U 校园 AI 学习助手（读取同目录 config.json，首次运行会加载 whisper 模型缓存）。";
             tool.ConfigKind = ToolConfigKind.Json;
             tool.ConfigRelativePath = "config.json";
@@ -257,6 +262,7 @@ namespace TimeSaver.Model
             main.Id = "main";
             main.Name = "main.exe";
             main.ExeRelativePath = mainPath;
+            main.WorkingDirectoryRelative = ".";
             main.Confirmed = false;
             main.Evidence = "同一问答的兜底说法：「如果还是没有反应，那就再把这个窗口关掉，直接双击运行那个 Main 程序」。";
             tool.Entries.Add(main);

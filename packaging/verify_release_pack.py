@@ -10,9 +10,9 @@ def verify_full(path):
         names = set(archive.namelist())
         required = {
             'TimeSaver.exe', 'README.md', 'docs/launcher/accounts.md', 'docs/launcher/path-probe.md',
-            'UnipusAI-v3.6-windows-x86-64/UnipusAI.exe',
-            'UnipusAI-v3.6-windows-x86-64/Import-Missing-Units.cmd',
-            'UnipusAI-v3.6-windows-x86-64/U校园使用说明.md',
+            'UnipusAI-v3.7-windows-amd64/UnipusAI.exe',
+            'UnipusAI-v3.7-windows-amd64/Import-Missing-Units.cmd',
+            'UnipusAI-v3.7-windows-amd64/U校园使用说明.md',
             'domooc_free/App/Firefox64/firefox.exe',
             'xuexitong_shuake26.11.29/exe)/start.exe',
             'xuexitong_shuake26.11.29/exe)/task/main.exe',
@@ -20,9 +20,11 @@ def verify_full(path):
         assert required <= names, required - names
         assert not any(n.startswith('xuexitong_shuake26.10/') for n in names), 'Legacy xuexitong_shuake26.10 included'
         assert not any('/backups/' in n or n.endswith(('tool-paths.json', 'state.json', 'account-profiles.json', '.log')) for n in names), 'Runtime state included'
-        uni = json.loads(archive.read('UnipusAI-v3.6-windows-x86-64/config.json').decode('utf-8-sig'))
-        for key in ('username','password','api_key','cookie','authorization','refresh_token','open_id','course_id','class_id','curricula_id','x_annotator_auth_token'):
-            assert not uni.get(key), 'Unipus field not empty: ' + key
+        uni = json.loads(archive.read('UnipusAI-v3.7-windows-amd64/config.json').decode('utf-8-sig'))
+        assert not uni.get('api_key'), 'Unipus field not empty: api_key'
+        uni_scope = uni.get('unipusai') if isinstance(uni.get('unipusai'), dict) else uni
+        for key in ('username','password','cookie','authorization','refresh_token','open_id','course_id','class_id','curricula_id','x_annotator_auth_token'):
+            assert not uni_scope.get(key), 'Unipus field not empty: ' + key
         xue = json.loads(archive.read('xuexitong_shuake26.11.29/exe)/task/tool/account_info.json').decode('utf-8-sig'))
         for key in ('phone_number','password','API'):
             assert not xue.get(key), 'Xuexitong field not empty: ' + key
@@ -50,5 +52,5 @@ def verify_update(path):
 
 if __name__ == '__main__':
     output = Path(sys.argv[1])
-    verify_full(output/'Course-Boost-Script-Pack-v0.2.2-windows-x64-full.zip')
-    verify_update(output/'TimeSaver-v0.2.2-launcher-update.zip')
+    verify_full(output/'Course-Boost-Script-Pack-v0.2.3-windows-x64-full.zip')
+    verify_update(output/'TimeSaver-v0.2.3-launcher-update.zip')

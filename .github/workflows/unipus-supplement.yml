@@ -1,11 +1,5 @@
 name: Publish Unipus Usage Supplement
 on:
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/unipus-supplement.yml
-      - docs/unipus/**
-      - packaging/test_unipus_helper.ps1
   workflow_dispatch:
 permissions:
   contents: write

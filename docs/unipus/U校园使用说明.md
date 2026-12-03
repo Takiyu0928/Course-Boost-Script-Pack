@@ -1,11 +1,11 @@
-# U 校园 / UnipusAI 3.6 使用说明
+# U 校园 / UnipusAI 3.7 使用说明
 
-适用于本整合包中的 `UnipusAI-v3.6-windows-x86-64`。工具来源：[Zzj-klwgxdz/UnipusAI](https://github.com/Zzj-klwgxdz/UnipusAI/tree/3.6)。启动器负责启动与配置管理，具体平台能力由第三方工具提供。
+适用于本整合包中的 `UnipusAI-v3.7-windows-amd64`（并向下兼容旧版 `UnipusAI-v3.6-windows-x86-64`）。工具来源：[Zzj-klwgxdz/UnipusAI](https://github.com/Zzj-klwgxdz/UnipusAI)。启动器负责启动与配置管理，具体平台能力由第三方工具提供。
 
 ## 首次配置与启动
 
 1. 完整解压 `full` 整合包，不要直接在压缩包内运行 EXE。
-2. 打开 `TimeSaver.exe`，选择 UnipusAI，在“设置”页填写并保存所需配置；也可以直接启动工具，按其登录提示完成登录。
+2. 打开 `TimeSaver.exe`，选择 UnipusAI，先填写并保存 U 校园账号和密码（以及可选的 AI 模型配置），再点击启动（未配置登录信息时 `UnipusAI.exe` 会直接校验失败退出）。
 3. 在 U 校园网页确认同一账号可以打开目标课程和单元。首次登录、课程选择等需要用户自己完成。
 4. 在 UnipusAI 中按 `c` 选择课程，核对当前课程，再导入课程内容。AI 供应商相关设置以该版本实际提供的字段为准；请勿公开包含账号、Cookie、令牌或 API Key 的 `config.json`。
 
